@@ -10,6 +10,12 @@ export interface EvolutionStage {
   artwork: string;
 }
 
+export interface PokemonSpeciesInfo {
+  genus: string;
+  flavorText: string;
+  evolutions: EvolutionStage[];
+}
+
 export interface PokemonSummary {
   id: number;
   name: string;
@@ -78,8 +84,30 @@ export const TYPE_COLORS: Record<string, string> = {
   normal: "bg-neutral-100 text-neutral-700 border-neutral-200",
 };
 
+export const TYPE_HERO_THEMES: Record<string, string> = {
+  fire: "bg-gradient-to-br from-orange-100 via-red-50 to-orange-200 text-orange-950",
+  water: "bg-gradient-to-br from-sky-100 via-blue-50 to-cyan-200 text-sky-950",
+  grass: "bg-gradient-to-br from-emerald-100 via-green-50 to-teal-200 text-emerald-950",
+  electric: "bg-gradient-to-br from-amber-100 via-yellow-50 to-amber-200 text-amber-950",
+  psychic: "bg-gradient-to-br from-pink-100 via-rose-50 to-fuchsia-200 text-pink-950",
+  ice: "bg-gradient-to-br from-cyan-100 via-sky-50 to-cyan-200 text-cyan-950",
+  dragon: "bg-gradient-to-br from-indigo-100 via-blue-50 to-violet-200 text-indigo-950",
+  dark: "bg-gradient-to-br from-slate-200 via-slate-100 to-zinc-300 text-slate-900",
+  fairy: "bg-gradient-to-br from-rose-100 via-pink-50 to-rose-200 text-rose-950",
+  fighting: "bg-gradient-to-br from-red-100 via-orange-50 to-red-200 text-red-950",
+  poison: "bg-gradient-to-br from-purple-100 via-fuchsia-50 to-purple-200 text-purple-950",
+  ground: "bg-gradient-to-br from-yellow-100 via-amber-50 to-yellow-200 text-yellow-950",
+  flying: "bg-gradient-to-br from-blue-100 via-sky-50 to-indigo-100 text-blue-950",
+  bug: "bg-gradient-to-br from-lime-100 via-green-50 to-lime-200 text-lime-950",
+  rock: "bg-gradient-to-br from-stone-200 via-amber-50 to-stone-300 text-stone-900",
+  ghost: "bg-gradient-to-br from-violet-100 via-purple-50 to-indigo-200 text-violet-950",
+  steel: "bg-gradient-to-br from-zinc-200 via-slate-100 to-zinc-300 text-zinc-900",
+  normal: "bg-gradient-to-br from-neutral-100 via-stone-50 to-neutral-200 text-neutral-900",
+};
+
 const detailCache = new Map<string, PokemonDetail>();
 const evolutionCache = new Map<number, EvolutionStage[]>();
+const speciesCache = new Map<number, PokemonSpeciesInfo>();
 const typeMemberCache = new Map<string, Set<number>>();
 let indexCache: PokemonSummary[] | null = null;
 
@@ -210,26 +238,54 @@ function flattenEvolutionTree(node: EvolutionNode, acc: EvolutionStage[] = []): 
   return acc;
 }
 
-export async function fetchEvolutionChain(pokemonId: number): Promise<EvolutionStage[]> {
-  const cached = evolutionCache.get(pokemonId);
+function cleanFlavorText(text: string): string {
+  return text.replace(/[\f\n\r]+/g, " ").replace(/\s{2,}/g, " ").trim();
+}
+
+export async function fetchSpeciesInfo(pokemonId: number): Promise<PokemonSpeciesInfo> {
+  const cached = speciesCache.get(pokemonId);
   if (cached) return cached;
 
   const speciesRes = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${pokemonId}`);
-  if (!speciesRes.ok) return [];
+  if (!speciesRes.ok) {
+    return { genus: "", flavorText: "", evolutions: [] };
+  }
+
   const speciesJson = (await speciesRes.json()) as {
+    genera?: Array<{ genus: string; language: { name: string } }>;
+    flavor_text_entries?: Array<{ flavor_text: string; language: { name: string } }>;
     evolution_chain?: { url?: string };
   };
+
+  const genus =
+    speciesJson.genera?.find((g) => g.language.name === "en")?.genus ?? "";
+
+  const enEntries =
+    speciesJson.flavor_text_entries?.filter((e) => e.language.name === "en") ?? [];
+  const rawFlavor = enEntries[enEntries.length - 1]?.flavor_text ?? "";
+  const flavorText = rawFlavor ? cleanFlavorText(rawFlavor) : "";
+
+  let evolutions = evolutionCache.get(pokemonId) ?? [];
   const chainUrl = speciesJson.evolution_chain?.url;
-  if (!chainUrl) return [];
-
-  const chainRes = await fetch(chainUrl);
-  if (!chainRes.ok) return [];
-  const chainJson = (await chainRes.json()) as { chain?: EvolutionNode };
-  if (!chainJson.chain) return [];
-
-  const stages = flattenEvolutionTree(chainJson.chain);
-  for (const s of stages) {
-    evolutionCache.set(s.id, stages);
+  if (evolutions.length === 0 && chainUrl) {
+    const chainRes = await fetch(chainUrl);
+    if (chainRes.ok) {
+      const chainJson = (await chainRes.json()) as { chain?: EvolutionNode };
+      if (chainJson.chain) {
+        evolutions = flattenEvolutionTree(chainJson.chain);
+        for (const s of evolutions) {
+          evolutionCache.set(s.id, evolutions);
+        }
+      }
+    }
   }
-  return stages;
+
+  const info: PokemonSpeciesInfo = { genus, flavorText, evolutions };
+  speciesCache.set(pokemonId, info);
+  return info;
+}
+
+export async function fetchEvolutionChain(pokemonId: number): Promise<EvolutionStage[]> {
+  const info = await fetchSpeciesInfo(pokemonId);
+  return info.evolutions;
 }
