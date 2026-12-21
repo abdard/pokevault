@@ -281,10 +281,24 @@ function normalizePokemon(raw: RawPokeApiResponse): PokemonDetail {
   };
 }
 
+const SESSION_DETAIL_PREFIX = "pv_detail_v1_";
+
 export async function fetchPokemonDetail(nameOrId: string | number): Promise<PokemonDetail> {
   const key = String(nameOrId).trim().toLowerCase();
   const cached = detailCache.get(key);
   if (cached) return cached;
+
+  try {
+    const rawStored = sessionStorage.getItem(SESSION_DETAIL_PREFIX + key);
+    if (rawStored) {
+      const parsed = JSON.parse(rawStored) as PokemonDetail;
+      detailCache.set(String(parsed.id), parsed);
+      detailCache.set(parsed.name.toLowerCase(), parsed);
+      return parsed;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 
   const res = await fetch(`https://pokeapi.co/api/v2/pokemon/${encodeURIComponent(key)}`);
   if (!res.ok) {
@@ -294,6 +308,11 @@ export async function fetchPokemonDetail(nameOrId: string | number): Promise<Pok
   const normalized = normalizePokemon(raw);
   detailCache.set(String(normalized.id), normalized);
   detailCache.set(normalized.name.toLowerCase(), normalized);
+  try {
+    sessionStorage.setItem(SESSION_DETAIL_PREFIX + normalized.id, JSON.stringify(normalized));
+  } catch {
+    // Ignore sessionStorage quota limits
+  }
   return normalized;
 }
 

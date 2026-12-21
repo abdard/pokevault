@@ -12,6 +12,7 @@ import {
   SlidersHorizontal,
   Copy,
   Filter,
+  Share2,
 } from "lucide-react";
 import {
   GENERATIONS,
@@ -29,11 +30,13 @@ import {
 } from "./lib/pokeapi";
 import { analyzePartyBalance } from "./lib/type-chart";
 import {
+  calculateFinalStats,
   createDefaultBuild,
   formatShowdownTeam,
   summarizeEvs,
   type PartyMember,
   type PokemonBuild,
+  type StatKey,
 } from "./lib/competitive";
 import { PokemonInspector } from "./components/PokemonInspector";
 import { VirtualizedPokemonGrid } from "./components/VirtualizedPokemonGrid";
@@ -125,6 +128,7 @@ export default function App() {
 
   const [compareSlots, setCompareSlots] = useState<PokemonDetail[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
+  const [compareMode, setCompareMode] = useState<"base" | 50 | 100>("base");
 
   // Load National Dex + Special Forms index in 1 request
   useEffect(() => {
@@ -146,15 +150,19 @@ export default function App() {
     };
   }, [reloadTick]);
 
-  // Preload Pikachu (#25) into the Desktop Live Field Inspector so the right panel is immediately alive
+  // Restore active Pokémon from ?p=<id> (default #25 Pikachu) and optional ?team=1,6,94 shared link
   useEffect(() => {
     let active = true;
-    fetchPokemonDetail(25)
+    const params = new URLSearchParams(window.location.search);
+    const paramId = Number(params.get("p"));
+    const initialId = Number.isFinite(paramId) && paramId > 0 ? paramId : 25;
+
+    fetchPokemonDetail(initialId)
       .then((detail) => {
         if (!active) return;
         setActivePokemon((prev) => {
           if (prev) return prev;
-          const saved = party.find((p) => p.id === detail.id);
+          const saved = partyRef.current.find((p) => p.id === detail.id);
           setDraftBuild(saved?.build ?? createDefaultBuild(detail.abilities[0] ?? ""));
           return detail;
         });
@@ -162,11 +170,45 @@ export default function App() {
       .catch(() => {
         // Ignore silent preload error
       });
+
+    const teamParam = params.get("team");
+    if (teamParam) {
+      const ids = teamParam
+        .split(",")
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .slice(0, 6);
+      if (ids.length > 0) {
+        Promise.all(ids.map((id) => fetchPokemonDetail(id).catch(() => null))).then((results) => {
+          if (!active) return;
+          const valid = results.filter((p): p is PokemonDetail => p !== null);
+          if (valid.length > 0) {
+            setParty(valid.map((d) => ({ ...d, build: createDefaultBuild(d.abilities[0] ?? "") })));
+            setShowPartyModal(true);
+            setToast(`Tim dibagikan (${valid.length} Pokémon) berhasil dimuat!`);
+          }
+        });
+      }
+    }
+
     return () => {
       active = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Sync active Pokémon ID into URL (?p=<id>) for refresh persistence
+  useEffect(() => {
+    if (!activePokemon) return;
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("p") !== String(activePokemon.id)) {
+        url.searchParams.set("p", String(activePokemon.id));
+        window.history.replaceState({}, "", url.toString());
+      }
+    } catch {
+      // Ignore history API restrictions
+    }
+  }, [activePokemon]);
 
   // Lock background scroll whenever a modal or mobile bottom sheet is open
   useEffect(() => {
@@ -457,6 +499,18 @@ export default function App() {
       setToast(`Tim (${party.length} Pokémon) disalin ke format Showdown.`);
     } catch {
       setToast("Gagal menyalin otomatis. Coba ulangi di browser.");
+    }
+  }
+
+  async function shareTeamUrl() {
+    if (party.length === 0) return;
+    try {
+      const url = new URL(window.location.origin + window.location.pathname);
+      url.searchParams.set("team", party.map((p) => p.id).join(","));
+      await navigator.clipboard.writeText(url.toString());
+      setToast("Link tim disalin! Kirim ke teman untuk langsung membuka timmu.");
+    } catch {
+      setToast("Gagal menyalin link tim.");
     }
   }
 
@@ -996,6 +1050,25 @@ export default function App() {
                         <p className="mt-0.5 line-clamp-1 text-[10px] text-[#141416]/50">
                           {summarizeEvs(memberBuild.evs)}
                         </p>
+                        {(memberBuild.teraType || memberBuild.zCrystal || memberBuild.dynamax) && (
+                          <div className="mt-1.5 flex flex-wrap justify-center gap-1">
+                            {memberBuild.teraType && (
+                              <span className="rounded bg-sky-100 px-1.5 py-0.5 text-[9px] font-bold capitalize text-sky-900">
+                                Tera {memberBuild.teraType}
+                              </span>
+                            )}
+                            {memberBuild.zCrystal && (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-900">
+                                {memberBuild.zCrystal}
+                              </span>
+                            )}
+                            {memberBuild.dynamax && (
+                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-900">
+                                D-Max
+                              </span>
+                            )}
+                          </div>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
@@ -1012,14 +1085,24 @@ export default function App() {
                   })}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={copyShowdownTeam}
-                  className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#141416] text-xs font-bold text-white transition-all active:scale-95 hover:bg-[#27272A]"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  Copy Showdown Team ({party.length} Pokémon)
-                </button>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={copyShowdownTeam}
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-[#141416] px-3 text-xs font-bold text-white transition-all active:scale-95 hover:bg-[#27272A]"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    Copy Showdown ({party.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={shareTeamUrl}
+                    className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#141416]/15 bg-white px-3 text-xs font-bold text-[#141416] transition-all active:scale-95 hover:bg-[#F5F3EE]"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-[#D92B2B]" />
+                    Share Link Tim
+                  </button>
+                </div>
 
                 <div className="rounded-xl border border-[#141416]/12 bg-[#F5F3EE] p-4 space-y-3">
                   <div>
@@ -1091,7 +1174,7 @@ export default function App() {
             className="w-full max-w-lg rounded-t-3xl border border-[#141416]/15 bg-[#FDFCFA] p-6 shadow-xl space-y-5 sm:rounded-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold text-[#141416]">Adu Base Stats</h2>
+              <h2 className="font-display text-lg font-bold text-[#141416]">Adu Statistik</h2>
               <button
                 type="button"
                 onClick={() => setShowCompareModal(false)}
@@ -1108,67 +1191,124 @@ export default function App() {
               </p>
             ) : (
               <>
-                <div className="grid grid-cols-2 gap-4 text-center">
-                  {compareSlots.map((p) => (
-                    <div
-                      key={p.id}
-                      className="dot-specimen-pad rounded-xl border border-[#141416]/10 bg-[#F5F3EE] p-3"
+                {/* Mode Toggle: Base Stats vs Competitive Lv.50 / Lv.100 */}
+                <div className="grid grid-cols-3 rounded-xl border border-[#141416]/12 bg-[#F5F3EE] p-1 text-xs font-bold">
+                  {(["base", 50, 100] as const).map((m) => (
+                    <button
+                      key={String(m)}
+                      type="button"
+                      onClick={() => setCompareMode(m)}
+                      className={`min-h-8 rounded-lg transition-all ${
+                        compareMode === m
+                          ? "bg-white text-[#141416] shadow-xs"
+                          : "text-[#141416]/55 hover:text-[#141416]"
+                      }`}
                     >
-                      <img src={p.artwork} alt={p.name} className="mx-auto h-20 w-20 object-contain" />
-                      <p className="font-display mt-1 text-sm font-bold text-[#141416]">
-                        {capitalize(p.name)}
-                      </p>
-                      <p className="font-mono-tech text-xs font-bold text-[#D92B2B]">
-                        Total BST: {p.totalStats}
-                      </p>
-                    </div>
+                      {m === "base" ? "Base Stats" : `Lv. ${m}`}
+                    </button>
                   ))}
                 </div>
 
-                <div className="space-y-2.5">
-                  {compareSlots[0].stats.map((s, idx) => {
-                    const a = s.value;
-                    const b = compareSlots[1].stats[idx]?.value ?? 0;
-                    return (
-                      <div
-                        key={s.name}
-                        className="font-mono-tech grid grid-cols-[40px_1fr_68px_1fr_40px] items-center gap-2 text-xs"
-                      >
-                        <span
-                          className={`text-right font-bold ${
-                            a >= b ? "text-emerald-700" : "text-[#141416]/40"
-                          }`}
-                        >
-                          {a}
-                        </span>
-                        <div className="flex h-2 justify-end overflow-hidden rounded-full bg-[#141416]/8">
+                {(() => {
+                  const [pA, pB] = compareSlots;
+                  const savedA = party.find((m) => m.id === pA.id)?.build;
+                  const savedB = party.find((m) => m.id === pB.id)?.build;
+                  const statsA =
+                    compareMode === "base"
+                      ? null
+                      : calculateFinalStats(pA, {
+                          ...(savedA ?? createDefaultBuild(pA.abilities[0] ?? "")),
+                          level: compareMode,
+                        });
+                  const statsB =
+                    compareMode === "base"
+                      ? null
+                      : calculateFinalStats(pB, {
+                          ...(savedB ?? createDefaultBuild(pB.abilities[0] ?? "")),
+                          level: compareMode,
+                        });
+                  const barMax = compareMode === "base" ? 180 : compareMode === 50 ? 250 : 480;
+
+                  return (
+                    <>
+                      <div className="grid grid-cols-2 gap-4 text-center">
+                        {[
+                          { p: pA, saved: savedA },
+                          { p: pB, saved: savedB },
+                        ].map(({ p, saved }) => (
                           <div
-                            className={`h-full rounded-full ${
-                              a >= b ? "bg-emerald-600" : "bg-[#141416]/30"
-                            }`}
-                            style={{ width: `${Math.min(100, (a / 180) * 100)}%` }}
-                          />
-                        </div>
-                        <span className="font-sans text-center font-semibold text-[#141416]/60">
-                          {s.label}
-                        </span>
-                        <div className="h-2 overflow-hidden rounded-full bg-[#141416]/8">
-                          <div
-                            className={`h-full rounded-full ${
-                              b >= a ? "bg-emerald-600" : "bg-[#141416]/30"
-                            }`}
-                            style={{ width: `${Math.min(100, (b / 180) * 100)}%` }}
-                          />
-                        </div>
-                        <span
-                          className={`font-bold ${b >= a ? "text-emerald-700" : "text-[#141416]/40"}`}
-                        >
-                          {b}
-                        </span>
+                            key={p.id}
+                            className="dot-specimen-pad rounded-xl border border-[#141416]/10 bg-[#F5F3EE] p-3"
+                          >
+                            <img
+                              src={p.artwork}
+                              alt={p.name}
+                              className="mx-auto h-20 w-20 object-contain"
+                            />
+                            <p className="font-display mt-1 text-sm font-bold text-[#141416]">
+                              {capitalize(p.name)}
+                            </p>
+                            <p className="font-mono-tech text-xs font-bold text-[#D92B2B]">
+                              {compareMode === "base"
+                                ? `Total BST: ${p.totalStats}`
+                                : saved
+                                ? `${saved.nature} · Party Build`
+                                : `Lv.${compareMode} · 31 IV`}
+                            </p>
+                          </div>
+                        ))}
                       </div>
-                    );
-                  })}
-                </div>
+
+                      <div className="space-y-2.5">
+                        {pA.stats.map((s, idx) => {
+                          const key = s.name as StatKey;
+                          const a = statsA ? statsA[key] : s.value;
+                          const b = statsB ? statsB[key] : (pB.stats[idx]?.value ?? 0);
+                          return (
+                            <div
+                              key={s.name}
+                              className="font-mono-tech grid grid-cols-[44px_1fr_68px_1fr_44px] items-center gap-2 text-xs"
+                            >
+                              <span
+                                className={`text-right font-bold ${
+                                  a >= b ? "text-emerald-700" : "text-[#141416]/40"
+                                }`}
+                              >
+                                {a}
+                              </span>
+                              <div className="flex h-2 justify-end overflow-hidden rounded-full bg-[#141416]/8">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    a >= b ? "bg-emerald-600" : "bg-[#141416]/30"
+                                  }`}
+                                  style={{ width: `${Math.min(100, (a / barMax) * 100)}%` }}
+                                />
+                              </div>
+                              <span className="font-sans text-center font-semibold text-[#141416]/60">
+                                {s.label}
+                              </span>
+                              <div className="h-2 overflow-hidden rounded-full bg-[#141416]/8">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    b >= a ? "bg-emerald-600" : "bg-[#141416]/30"
+                                  }`}
+                                  style={{ width: `${Math.min(100, (b / barMax) * 100)}%` }}
+                                />
+                              </div>
+                              <span
+                                className={`font-bold ${
+                                  b >= a ? "text-emerald-700" : "text-[#141416]/40"
+                                }`}
+                              >
+                                {b}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                })()}
 
                 <div className="flex justify-end">
                   <button
