@@ -18,14 +18,16 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Copy,
+  Radio,
 } from "lucide-react";
 import {
   GENERATIONS,
   TYPE_COLORS,
+  TYPE_HERO_THEMES,
   fetchAllPokemonIndex,
   fetchTypeMemberIds,
   fetchPokemonDetail,
-  fetchEvolutionChain,
+  fetchSpeciesInfo,
   type PokemonSummary,
   type PokemonDetail,
   type EvolutionStage,
@@ -71,6 +73,13 @@ function capitalize(str: string): string {
     .join(" ");
 }
 
+function getStatBarColor(value: number): string {
+  if (value >= 120) return "bg-sky-500";
+  if (value >= 90) return "bg-emerald-500";
+  if (value >= 60) return "bg-amber-400";
+  return "bg-rose-500";
+}
+
 export default function App() {
   const [allPokemon, setAllPokemon] = useState<PokemonSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -84,6 +93,7 @@ export default function App() {
 
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
 
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
@@ -91,8 +101,11 @@ export default function App() {
   const [draftBuild, setDraftBuild] = useState<PokemonBuild>(() => createDefaultBuild());
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [showShiny, setShowShiny] = useState(false);
+  const [speciesGenus, setSpeciesGenus] = useState("");
+  const [speciesFlavor, setSpeciesFlavor] = useState("");
   const [evolutions, setEvolutions] = useState<EvolutionStage[]>([]);
   const [loadingEvo, setLoadingEvo] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
 
   const [toast, setToast] = useState<string | null>(null);
 
@@ -156,20 +169,35 @@ export default function App() {
     }
   }, [party]);
 
-  // Load evolution chain when detail modal opens
+  // Load species metadata (genus, flavor text, evolution chain) when detail modal opens
   useEffect(() => {
+    if ("speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+
     if (!activePokemon) {
+      setSpeciesGenus("");
+      setSpeciesFlavor("");
       setEvolutions([]);
       return;
     }
     let mounted = true;
     setLoadingEvo(true);
-    fetchEvolutionChain(activePokemon.id)
-      .then((chain) => {
-        if (mounted) setEvolutions(chain);
+    fetchSpeciesInfo(activePokemon.id)
+      .then((info) => {
+        if (mounted) {
+          setSpeciesGenus(info.genus);
+          setSpeciesFlavor(info.flavorText);
+          setEvolutions(info.evolutions);
+        }
       })
       .catch(() => {
-        if (mounted) setEvolutions([]);
+        if (mounted) {
+          setSpeciesGenus("");
+          setSpeciesFlavor("");
+          setEvolutions([]);
+        }
       })
       .finally(() => {
         if (mounted) setLoadingEvo(false);
@@ -179,18 +207,26 @@ export default function App() {
     };
   }, [activePokemon]);
 
-  // Close active modal on Escape key
+  // Keyboard shortcuts: Esc closes modals, '/' focuses search bar
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         setActivePokemon(null);
         setShowPartyModal(false);
         setShowCompareModal(false);
+        return;
+      }
+      if (e.key === "/" && !activePokemon && !showPartyModal && !showCompareModal) {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
+          e.preventDefault();
+          searchInputRef.current?.focus();
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [activePokemon, showPartyModal, showCompareModal]);
 
   // Toast auto-dismiss
   useEffect(() => {
@@ -329,11 +365,35 @@ export default function App() {
 
   function playCry(url: string | null) {
     if (!url) return;
+    setIsSpeaking(true);
     const audio = new Audio(url);
     audio.volume = 0.45;
+    audio.onended = () => setIsSpeaking(false);
+    audio.onerror = () => setIsSpeaking(false);
     audio.play().catch(() => {
+      setIsSpeaking(false);
       setToast("Browser memblokir audio otomatis.");
     });
+  }
+
+  function speakDexEntry() {
+    if (!activePokemon) return;
+    if (!("speechSynthesis" in window)) {
+      setToast("Browser ini belum mendukung fitur suara Pokédex.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const parts = [capitalize(activePokemon.name)];
+    if (speciesGenus) parts.push(`the ${speciesGenus}.`);
+    if (speciesFlavor) parts.push(speciesFlavor);
+    const utter = new SpeechSynthesisUtterance(parts.join(", "));
+    utter.lang = "en-US";
+    utter.rate = 1.02;
+    utter.onstart = () => setIsSpeaking(true);
+    utter.onend = () => setIsSpeaking(false);
+    utter.onerror = () => setIsSpeaking(false);
+    setIsSpeaking(true);
+    window.speechSynthesis.speak(utter);
   }
 
   async function copyShowdownTeam() {
@@ -351,33 +411,51 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-[#111827]">
-      {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+      {/* Pokédex Hardware Header (Modern Rotom-Classic Hybrid) */}
+      <header className="sticky top-0 z-30 border-b border-red-700 bg-[#DC2626] text-white shadow-xs">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:h-16 sm:px-6">
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-            className="flex items-center gap-2 focus:outline-none"
+            className="flex items-center gap-3 text-left focus:outline-none"
           >
-            <img src="/favicon.svg" alt="" className="h-7 w-7" />
-            <span className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
-              PokéVault
-            </span>
+            <div className="flex items-center gap-2">
+              <div
+                className={`flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-sky-300 via-sky-500 to-blue-700 shadow-inner ${
+                  isSpeaking ? "lens-speaking" : ""
+                }`}
+              >
+                <span className="h-2.5 w-2.5 -translate-x-0.5 -translate-y-0.5 rounded-full bg-white/80" />
+              </div>
+              <div className="hidden items-center gap-1 self-start pt-0.5 sm:flex">
+                <span className="h-2 w-2 rounded-full border border-red-950/30 bg-rose-300" />
+                <span className="h-2 w-2 rounded-full border border-amber-950/30 bg-amber-300" />
+                <span className="h-2 w-2 rounded-full border border-emerald-950/30 bg-emerald-300" />
+              </div>
+            </div>
+            <div>
+              <span className="block text-base font-extrabold tracking-tight leading-none text-white sm:text-lg">
+                PokéVault
+              </span>
+              <span className="hidden text-[11px] font-medium text-red-100/90 sm:block">
+                National Pokédex · Gen 1–9
+              </span>
+            </div>
           </button>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowCompareModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 sm:px-3"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/25 sm:px-3"
             >
-              <Swords className="h-3.5 w-3.5 text-red-600" />
+              <Swords className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Compare</span> ({compareSlots.length}/2)
             </button>
             <button
               type="button"
               onClick={() => setShowPartyModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 sm:px-3.5"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-950 sm:px-3.5"
             >
               <Users className="h-3.5 w-3.5" />
               Party ({party.length}/6)
@@ -422,13 +500,14 @@ export default function App() {
               <div className="relative flex-1 sm:w-72">
                 <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Cari nama atau nomor (mis. pikachu, 150)..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-10 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
                 />
-                {query && (
+                {query ? (
                   <button
                     type="button"
                     onClick={() => setQuery("")}
@@ -437,6 +516,10 @@ export default function App() {
                   >
                     <X className="h-4 w-4" />
                   </button>
+                ) : (
+                  <kbd className="pointer-events-none absolute top-2 right-2.5 hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400 sm:inline-block">
+                    /
+                  </kbd>
                 )}
               </div>
 
@@ -531,12 +614,23 @@ export default function App() {
                 return (
                   <article
                     key={poke.id}
-                    className="poke-card group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:border-slate-400"
+                    className="poke-card group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:border-red-300 hover:shadow-sm"
                   >
+                    <svg
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-4 -bottom-4 h-24 w-24 text-slate-900 opacity-0 transition-opacity duration-200 group-hover:opacity-[0.045]"
+                      viewBox="0 0 100 100"
+                      fill="none"
+                    >
+                      <circle cx="50" cy="50" r="44" stroke="currentColor" strokeWidth="8" />
+                      <line x1="6" y1="50" x2="94" y2="50" stroke="currentColor" strokeWidth="8" />
+                      <circle cx="50" cy="50" r="14" stroke="currentColor" strokeWidth="8" />
+                    </svg>
+
                     <button
                       type="button"
                       onClick={() => openDetail(poke.id)}
-                      className="text-left focus:outline-none"
+                      className="relative z-10 text-left focus:outline-none"
                     >
                       <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-stat">
                         <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
@@ -549,7 +643,7 @@ export default function App() {
                           alt={poke.name}
                           loading="lazy"
                           decoding="async"
-                          className="h-20 w-20 object-contain transition-transform group-hover:scale-105"
+                          className="h-20 w-20 object-contain transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-105"
                         />
                       </div>
 
@@ -600,7 +694,7 @@ export default function App() {
         )}
       </main>
 
-      {/* Detail Modal (Backdrop & Esc to close + Cry Audio + Prev/Next + Party/Compare) */}
+      {/* Detail Modal (Dynamic Type-Themed Hero + Anime Dex Entry & Voice + IV/EV Calculator) */}
       {activePokemon && (
         <div
           onClick={() => setActivePokemon(null)}
@@ -610,93 +704,137 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 sm:rounded-2xl"
+            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl"
           >
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="font-mono text-xs font-bold text-slate-400">
-                  {formatDexNo(activePokemon.id)}
-                </span>
-                <h2 className="text-xl font-extrabold text-slate-900">
-                  {capitalize(activePokemon.name)}
-                </h2>
-              </div>
+            {/* Dynamic Type-Themed Hero */}
+            <div
+              className={`relative overflow-hidden p-5 ${
+                TYPE_HERO_THEMES[activePokemon.types[0]] ??
+                "bg-gradient-to-br from-slate-100 to-slate-200 text-slate-900"
+              }`}
+            >
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-6 -bottom-6 h-40 w-40 opacity-[0.12]"
+                viewBox="0 0 100 100"
+                fill="none"
+              >
+                <circle cx="50" cy="50" r="44" stroke="currentColor" strokeWidth="8" />
+                <line x1="6" y1="50" x2="94" y2="50" stroke="currentColor" strokeWidth="8" />
+                <circle cx="50" cy="50" r="14" fill="white" stroke="currentColor" strokeWidth="8" />
+              </svg>
 
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={activePokemon.id <= 1}
-                  onClick={() => openDetail(activePokemon.id - 1)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
-                  aria-label="Pokémon sebelumnya"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={activePokemon.id >= 1025}
-                  onClick={() => openDetail(activePokemon.id + 1)}
-                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
-                  aria-label="Pokémon berikutnya"
-                >
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActivePokemon(null)}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                  aria-label="Tutup modal"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-            </div>
+              <div className="relative z-10 flex items-start justify-between">
+                <div>
+                  <span className="font-mono text-xs font-bold opacity-75">
+                    {formatDexNo(activePokemon.id)}
+                  </span>
+                  <h2 className="text-xl font-extrabold tracking-tight">
+                    {capitalize(activePokemon.name)}
+                  </h2>
+                  {speciesGenus && (
+                    <p className="text-xs font-semibold opacity-80">{speciesGenus}</p>
+                  )}
+                </div>
 
-            <div className="relative flex flex-col items-center rounded-2xl bg-slate-50 p-5">
-              <div className="absolute top-3 right-3 flex gap-1.5">
-                {activePokemon.cryUrl && (
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => playCry(activePokemon.cryUrl)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                    title="Putar suara Cry Pokémon"
+                    disabled={activePokemon.id <= 1}
+                    onClick={() => openDetail(activePokemon.id - 1)}
+                    className="rounded-lg bg-white/60 p-1.5 text-slate-800 hover:bg-white disabled:opacity-30"
+                    aria-label="Pokémon sebelumnya"
                   >
-                    <Volume2 className="h-3.5 w-3.5 text-red-600" />
-                    Cry
+                    <ChevronLeft className="h-4 w-4" />
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowShiny((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                    showShiny
-                      ? "bg-amber-400 text-slate-950"
-                      : "border border-slate-200 bg-white text-slate-600"
-                  }`}
-                >
-                  <Sparkles className="h-3 w-3" />
-                  {showShiny ? "Shiny ON" : "Shiny"}
-                </button>
+                  <button
+                    type="button"
+                    disabled={activePokemon.id >= 1025}
+                    onClick={() => openDetail(activePokemon.id + 1)}
+                    className="rounded-lg bg-white/60 p-1.5 text-slate-800 hover:bg-white disabled:opacity-30"
+                    aria-label="Pokémon berikutnya"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActivePokemon(null)}
+                    className="rounded-lg bg-white/60 p-1.5 text-slate-800 hover:bg-white"
+                    aria-label="Tutup modal"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
 
-              <img
-                src={showShiny ? activePokemon.shinyArtwork : activePokemon.artwork}
-                alt={activePokemon.name}
-                className="h-36 w-36 object-contain"
-              />
-              <div className="mt-3 flex gap-1.5">
-                {activePokemon.types.map((t) => (
-                  <span
-                    key={t}
-                    className={`rounded-md border px-2.5 py-0.5 text-xs font-semibold capitalize ${
-                      TYPE_COLORS[t] ?? "bg-slate-100 text-slate-700"
+              <div className="relative z-10 mt-3 flex flex-col items-center">
+                <div className="mb-2 flex flex-wrap justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={speakDexEntry}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      isSpeaking
+                        ? "bg-sky-600 text-white"
+                        : "bg-white/85 text-slate-900 hover:bg-white"
+                    }`}
+                    title="Bacakan entri Pokédex seperti di anime"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    Dex Voice
+                  </button>
+                  {activePokemon.cryUrl && (
+                    <button
+                      type="button"
+                      onClick={() => playCry(activePokemon.cryUrl)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-white"
+                      title="Putar suara Cry Pokémon"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-red-600" />
+                      Cry
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowShiny((v) => !v)}
+                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                      showShiny
+                        ? "bg-amber-400 text-slate-950"
+                        : "bg-white/85 text-slate-700 hover:bg-white"
                     }`}
                   >
-                    {t}
-                  </span>
-                ))}
+                    <Sparkles className="h-3 w-3" />
+                    {showShiny ? "Shiny ON" : "Shiny"}
+                  </button>
+                </div>
+
+                <img
+                  src={showShiny ? activePokemon.shinyArtwork : activePokemon.artwork}
+                  alt={activePokemon.name}
+                  className="h-36 w-36 object-contain drop-shadow-sm"
+                />
+
+                <div className="mt-2 flex gap-1.5">
+                  {activePokemon.types.map((t) => (
+                    <span
+                      key={t}
+                      className={`rounded-md border px-2.5 py-0.5 text-xs font-semibold capitalize shadow-2xs ${
+                        TYPE_COLORS[t] ?? "bg-white/90 text-slate-700"
+                      }`}
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
+
+            <div className="p-5 space-y-4">
+              {/* Anime Pokédex Entry (Flavor Text) */}
+              {speciesFlavor && (
+                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+                  <strong className="text-slate-900">Entri Pokédex:</strong> {speciesFlavor}
+                </p>
+              )}
 
             {/* Quick In-Modal Actions */}
             <div className="grid grid-cols-2 gap-2">
@@ -783,7 +921,7 @@ export default function App() {
                       <span className="text-right font-bold text-slate-900">{s.value}</span>
                       <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                         <div
-                          className="h-full rounded-full bg-slate-900"
+                          className={`h-full rounded-full transition-all ${getStatBarColor(s.value)}`}
                           style={{ width: `${Math.min(100, (s.value / 180) * 100)}%` }}
                         />
                       </div>
@@ -842,6 +980,7 @@ export default function App() {
                   })}
                 </div>
               )}
+            </div>
             </div>
           </div>
         </div>
