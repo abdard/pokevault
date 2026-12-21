@@ -3,28 +3,23 @@ import {
   Search,
   Swords,
   Users,
-  Sparkles,
   Plus,
   Trash2,
   X,
   Check,
   Loader2,
-  ChevronRight,
-  ChevronLeft,
   ShieldAlert,
   ShieldCheck,
-  Volume2,
   ArrowUp,
   RotateCcw,
   SlidersHorizontal,
   Copy,
-  Radio,
+  Filter,
 } from "lucide-react";
 import {
   GENERATIONS,
   SPECIAL_MODES,
   TYPE_COLORS,
-  TYPE_HERO_THEMES,
   fetchAllPokemonIndex,
   fetchTypeMemberIds,
   fetchPokemonDetail,
@@ -43,7 +38,7 @@ import {
   type PartyMember,
   type PokemonBuild,
 } from "./lib/competitive";
-import { StatCalculator } from "./components/StatCalculator";
+import { PokemonInspector } from "./components/PokemonInspector";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
 const INITIAL_VISIBLE = 24;
@@ -81,10 +76,10 @@ const TYPE_DOT_COLORS: Record<string, string> = {
 };
 
 const FORM_BADGE_LABELS: Record<FormCategory, { label: string; style: string }> = {
-  hisui: { label: "HISUI", style: "bg-amber-100 text-amber-900 border-amber-200" },
-  mega: { label: "MEGA", style: "bg-fuchsia-100 text-fuchsia-900 border-fuchsia-200" },
-  gmax: { label: "G-MAX", style: "bg-rose-100 text-rose-900 border-rose-200" },
-  regional: { label: "REGIONAL", style: "bg-teal-100 text-teal-900 border-teal-200" },
+  hisui: { label: "HISUI", style: "bg-amber-100 text-amber-900 border-amber-300" },
+  mega: { label: "MEGA", style: "bg-fuchsia-100 text-fuchsia-900 border-fuchsia-300" },
+  gmax: { label: "G-MAX", style: "bg-rose-100 text-rose-900 border-rose-300" },
+  regional: { label: "REGIONAL", style: "bg-teal-100 text-teal-900 border-teal-300" },
 };
 
 function formatDexNo(id: number): string {
@@ -96,13 +91,6 @@ function capitalize(str: string): string {
     .split("-")
     .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
     .join(" ");
-}
-
-function getStatBarColor(value: number): string {
-  if (value >= 120) return "bg-sky-500";
-  if (value >= 90) return "bg-emerald-500";
-  if (value >= 60) return "bg-amber-400";
-  return "bg-rose-500";
 }
 
 export default function App() {
@@ -117,13 +105,16 @@ export default function App() {
   const [selectedType, setSelectedType] = useState("all");
   const [typeMemberIds, setTypeMemberIds] = useState<Set<number> | null>(null);
   const [loadingType, setLoadingType] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
 
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showBackToTop, setShowBackToTop] = useState(false);
 
+  // Split-View Live Inspector state (docked on desktop, bottom-sheet on mobile)
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [modalTab, setModalTab] = useState<"base" | "build">("base");
   const [draftBuild, setDraftBuild] = useState<PokemonBuild>(() => createDefaultBuild());
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
@@ -150,7 +141,7 @@ export default function App() {
   const [compareSlots, setCompareSlots] = useState<PokemonDetail[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
 
-  // Load all 1,025 Pokémon index in 1 lightweight request
+  // Load National Dex + Special Forms index in 1 request
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -170,16 +161,38 @@ export default function App() {
     };
   }, [reloadTick]);
 
-  // Lock background page scroll whenever a modal is open
+  // Preload Pikachu (#25) into the Desktop Live Field Inspector so the right panel is immediately alive
   useEffect(() => {
-    const anyModalOpen = Boolean(activePokemon || showPartyModal || showCompareModal);
+    let active = true;
+    fetchPokemonDetail(25)
+      .then((detail) => {
+        if (!active) return;
+        setActivePokemon((prev) => {
+          if (prev) return prev;
+          const saved = party.find((p) => p.id === detail.id);
+          setDraftBuild(saved?.build ?? createDefaultBuild(detail.abilities[0] ?? ""));
+          return detail;
+        });
+      })
+      .catch(() => {
+        // Ignore silent preload error
+      });
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Lock background scroll whenever a modal or mobile bottom sheet is open
+  useEffect(() => {
+    const anyModalOpen = Boolean(mobileSheetOpen || showPartyModal || showCompareModal);
     if (!anyModalOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [activePokemon, showPartyModal, showCompareModal]);
+  }, [mobileSheetOpen, showPartyModal, showCompareModal]);
 
   // Load type membership when element filter changes
   useEffect(() => {
@@ -210,7 +223,7 @@ export default function App() {
     }
   }, [party]);
 
-  // Load species metadata (genus, flavor text, evolution chain) when detail modal opens
+  // Load species metadata (genus, flavor text, varieties, evolution chain)
   useEffect(() => {
     if ("speechSynthesis" in window) {
       window.speechSynthesis.cancel();
@@ -251,16 +264,16 @@ export default function App() {
     };
   }, [activePokemon]);
 
-  // Keyboard shortcuts: Esc closes modals, '/' focuses search bar
+  // Keyboard shortcuts: Esc closes overlays, '/' focuses search
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setActivePokemon(null);
+        setMobileSheetOpen(false);
         setShowPartyModal(false);
         setShowCompareModal(false);
         return;
       }
-      if (e.key === "/" && !activePokemon && !showPartyModal && !showCompareModal) {
+      if (e.key === "/" && !mobileSheetOpen && !showPartyModal && !showCompareModal) {
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag !== "INPUT" && tag !== "TEXTAREA" && tag !== "SELECT") {
           e.preventDefault();
@@ -270,7 +283,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activePokemon, showPartyModal, showCompareModal]);
+  }, [mobileSheetOpen, showPartyModal, showCompareModal]);
 
   // Toast auto-dismiss
   useEffect(() => {
@@ -279,10 +292,10 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Track scroll for Back to Top button
+  // Back to Top scroll listener
   useEffect(() => {
     function onScroll() {
-      setShowBackToTop(window.scrollY > 600);
+      setShowBackToTop(window.scrollY > 560);
     }
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
@@ -296,7 +309,6 @@ export default function App() {
       if (selectedSpecialMode) {
         if (p.formCategory !== selectedSpecialMode) return false;
       } else if (selectedGenId === 0) {
-        // On "Semua", show National Dex 1-1025 by default, or include special forms when searching
         if (!q && p.id > 1025) return false;
       } else {
         if (p.id < currentGen.start || p.id > currentGen.end) return false;
@@ -307,12 +319,10 @@ export default function App() {
     });
   }, [allPokemon, currentGen, selectedGenId, selectedSpecialMode, typeMemberIds, query]);
 
-  // Reset visible window when filters change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE);
   }, [selectedGenId, selectedSpecialMode, selectedType, query]);
 
-  // Automatic infinite scroll — keeps DOM lean (~1,200 nodes) while revealing all 1,025 seamlessly
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el || visibleCount >= filteredList.length) return;
@@ -322,7 +332,7 @@ export default function App() {
           setVisibleCount((prev) => Math.min(prev + SCROLL_STEP, filteredList.length));
         }
       },
-      { rootMargin: "400px" }
+      { rootMargin: "360px" }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -333,13 +343,16 @@ export default function App() {
     [filteredList, visibleCount]
   );
 
-  const hasActiveFilter =
-    selectedGenId !== 0 ||
-    selectedSpecialMode !== null ||
-    selectedType !== "all" ||
-    query.trim() !== "";
+  const activeFilterCount =
+    (selectedGenId !== 0 ? 1 : 0) + (selectedType !== "all" ? 1 : 0);
+  const hasAnyFilter =
+    activeFilterCount > 0 || selectedSpecialMode !== null || query.trim() !== "";
 
-  async function openDetail(id: number, initialTab: "base" | "build" = "base") {
+  async function selectPokemon(
+    id: number,
+    initialTab: "base" | "build" = "base",
+    openSheetOnMobile = true
+  ) {
     setLoadingDetailId(id);
     setError(null);
     try {
@@ -349,6 +362,9 @@ export default function App() {
       setModalTab(initialTab);
       setDraftBuild(savedMember?.build ?? createDefaultBuild(detail.abilities[0] ?? ""));
       setShowShiny(false);
+      if (openSheetOnMobile && window.innerWidth < 1024) {
+        setMobileSheetOpen(true);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat detail Pokémon");
     } finally {
@@ -465,63 +481,93 @@ export default function App() {
   const partyBalance = useMemo(() => analyzePartyBalance(party), [party]);
 
   return (
-    <div className="min-h-screen bg-[#F6F7F9] text-[#111827]">
-      {/* Pokédex Hardware Header (Modern Rotom-Classic Hybrid) */}
-      <header className="sticky top-0 z-30 border-b border-red-700 bg-[#DC2626] text-white shadow-xs">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:h-16 sm:px-6">
+    <div className="min-h-screen bg-[#EFECE6] text-[#141416]">
+      {/* Silph Co. Field Instrument Header */}
+      <header className="sticky top-0 z-30 border-b-2 border-[#141416] bg-[#D92B2B] text-white">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:h-16 sm:px-6">
           <button
             type="button"
             onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
             className="flex items-center gap-3 text-left focus:outline-none"
           >
+            {/* Optical Scanner Lens + 3 Hardware LEDs */}
             <div className="flex items-center gap-2">
               <div
-                className={`flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-sky-300 via-sky-500 to-blue-700 shadow-inner ${
+                className={`flex h-9 w-9 items-center justify-center rounded-full border-2 border-white bg-gradient-to-br from-sky-200 via-sky-500 to-blue-800 shadow-inner ${
                   isSpeaking ? "lens-speaking" : ""
                 }`}
               >
-                <span className="h-2.5 w-2.5 -translate-x-0.5 -translate-y-0.5 rounded-full bg-white/80" />
+                <span className="h-2.5 w-2.5 -translate-x-0.5 -translate-y-0.5 rounded-full bg-white/85" />
               </div>
               <div className="hidden items-center gap-1 self-start pt-0.5 sm:flex">
-                <span className="h-2 w-2 rounded-full border border-red-950/30 bg-rose-300" />
-                <span className="h-2 w-2 rounded-full border border-amber-950/30 bg-amber-300" />
-                <span className="h-2 w-2 rounded-full border border-emerald-950/30 bg-emerald-300" />
+                <span className="h-2 w-2 rounded-full border border-black/30 bg-rose-300" />
+                <span className="h-2 w-2 rounded-full border border-black/30 bg-amber-300" />
+                <span className="h-2 w-2 rounded-full border border-black/30 bg-emerald-300" />
               </div>
             </div>
             <div>
-              <span className="block text-base font-extrabold tracking-tight leading-none text-white sm:text-lg">
+              <span className="font-display block text-lg font-bold tracking-tight leading-none">
                 PokéVault
               </span>
-              <span className="hidden text-[11px] font-medium text-red-100/90 sm:block">
-                National Pokédex · Gen 1–9
+              <span className="font-mono-tech hidden text-[10px] tracking-wider text-red-100/90 uppercase sm:block">
+                Field Dex · Gen 1–9 + All Gimmicks
               </span>
             </div>
           </button>
 
+          {/* Desktop Live 6-Slot Party Pokéball Strip + Compare */}
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowCompareModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/25 bg-white/15 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/25 sm:px-3"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border border-white/25 bg-black/15 px-3 text-xs font-bold text-white transition-all active:scale-95 hover:bg-black/25"
             >
               <Swords className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Compare</span> ({compareSlots.length}/2)
+              <span className="hidden sm:inline">Adu</span>
+              <span className="font-mono-tech">({compareSlots.length}/2)</span>
             </button>
+
             <button
               type="button"
               onClick={() => setShowPartyModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-950/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-950 sm:px-3.5"
+              className="inline-flex min-h-9 items-center gap-2 rounded-xl bg-[#141416] px-3 text-xs font-bold text-white transition-all active:scale-95 hover:bg-[#27272A]"
+              aria-label="Buka Party Builder"
             >
-              <Users className="h-3.5 w-3.5" />
-              Party ({party.length}/6)
+              <div className="hidden items-center gap-1 md:flex">
+                {Array.from({ length: 6 }).map((_, idx) => {
+                  const member = party[idx];
+                  return (
+                    <span
+                      key={idx}
+                      className={`flex h-5 w-5 items-center justify-center rounded-full border ${
+                        member
+                          ? "border-emerald-400/70 bg-white/15"
+                          : "border-white/20 bg-white/5"
+                      }`}
+                    >
+                      {member ? (
+                        <img
+                          src={member.artwork}
+                          alt={member.name}
+                          className="h-4 w-4 object-contain"
+                        />
+                      ) : (
+                        <span className="h-1.5 w-1.5 rounded-full bg-white/25" />
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+              <Users className="h-3.5 w-3.5 md:hidden" />
+              <span className="font-mono-tech">Party {party.length}/6</span>
             </button>
           </div>
         </div>
       </header>
 
-      {/* Toast Notification (Positioned cleanly above mobile bottom dock) */}
+      {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:bottom-6">
+        <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-white/15 bg-[#141416] px-4 py-2.5 text-xs font-semibold text-white shadow-xl sm:bottom-6">
           {toast}
         </div>
       )}
@@ -531,7 +577,7 @@ export default function App() {
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed right-4 bottom-20 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 shadow-md transition-transform active:scale-95 hover:bg-slate-50 sm:bottom-6"
+          className="fixed right-4 bottom-20 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-[#141416]/20 bg-[#FDFCFA] text-[#141416] shadow-md transition-transform active:scale-95 hover:bg-white sm:bottom-6"
           aria-label="Kembali ke atas"
         >
           <ArrowUp className="h-4 w-4" />
@@ -541,7 +587,7 @@ export default function App() {
       {/* Thumb-Friendly Mobile Bottom Dock */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="fixed right-3 bottom-3 left-3 z-30 flex items-center justify-around gap-1.5 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-lg backdrop-blur sm:hidden"
+        className="fixed right-3 bottom-3 left-3 z-30 flex items-center justify-around gap-1.5 rounded-2xl border border-[#141416]/15 bg-[#FDFCFA]/95 p-1.5 shadow-xl backdrop-blur lg:hidden"
       >
         <button
           type="button"
@@ -549,675 +595,484 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: "smooth" });
             setTimeout(() => searchInputRef.current?.focus(), 250);
           }}
-          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-slate-700 active:scale-95 hover:bg-slate-100"
+          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold text-[#141416] active:scale-95 hover:bg-[#EFECE6]"
         >
-          <Search className="h-4 w-4 text-slate-500" />
+          <Search className="h-4 w-4 text-[#141416]/60" />
           Cari
         </button>
         <button
           type="button"
           onClick={() => setShowCompareModal(true)}
-          className={`flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold active:scale-95 ${
+          className={`flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold active:scale-95 ${
             compareSlots.length > 0
-              ? "bg-red-50 text-red-700"
-              : "text-slate-700 hover:bg-slate-100"
+              ? "bg-red-50 text-[#D92B2B]"
+              : "text-[#141416] hover:bg-[#EFECE6]"
           }`}
         >
-          <Swords className="h-4 w-4 text-red-600" />
+          <Swords className="h-4 w-4 text-[#D92B2B]" />
           Adu ({compareSlots.length}/2)
         </button>
         <button
           type="button"
           onClick={() => setShowPartyModal(true)}
-          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2 text-xs font-semibold text-white active:scale-95"
+          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#141416] px-2 text-xs font-bold text-white active:scale-95"
         >
           <Users className="h-4 w-4" />
           Party ({party.length}/6)
         </button>
       </nav>
 
-      <main className="mx-auto max-w-6xl px-4 pt-5 pb-24 sm:px-6 sm:py-7 space-y-5">
-        {/* Compact Multi-Device Filter Panel (Single-Row Horizontal Scroll on Mobile!) */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-baseline justify-between gap-2">
-              <h1 className="text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
-                National Pokédex
-              </h1>
-              <span className="text-xs font-semibold text-slate-500 tabular-stat">
-                {filteredList.length} Pokémon
-              </span>
-            </div>
+      {/* Main Workspace: Split-View on Desktop (Grid + Sticky Live Field Inspector) */}
+      <main className="mx-auto max-w-7xl px-4 pt-5 pb-24 sm:px-6 lg:pb-10">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_410px] lg:items-start">
+          {/* LEFT COLUMN: Compact Command Bar + Specimen Grid */}
+          <div className="min-w-0 space-y-4">
+            {/* Ultra-Compact Command Bar (Keeps Cards Immediately Above the Fold on Mobile!) */}
+            <section className="rounded-2xl border border-[#141416]/12 bg-[#FDFCFA] p-3.5 sm:p-4 space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="sr-only">PokéVault National Pokédex</h1>
 
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1 sm:w-72">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Cari nama atau nomor (mis. pikachu, 150)..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-10 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                />
-                {query ? (
+                {/* Instant Search */}
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#141416]/40" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Cari nama, nomor, mega, hisui..."
+                    className="min-h-10 w-full rounded-xl border border-[#141416]/15 bg-[#F5F3EE] py-2 pr-9 pl-9 text-xs font-medium text-[#141416] placeholder:text-[#141416]/45 focus:border-[#141416] focus:bg-white focus:outline-none"
+                  />
+                  {query ? (
+                    <button
+                      type="button"
+                      onClick={() => setQuery("")}
+                      className="absolute top-2.5 right-2.5 text-[#141416]/45 hover:text-[#141416]"
+                      aria-label="Hapus pencarian"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <kbd className="font-mono-tech pointer-events-none absolute top-2.5 right-2.5 hidden rounded border border-[#141416]/15 bg-white px-1.5 py-0.5 text-[10px] font-bold text-[#141416]/45 sm:inline-block">
+                      /
+                    </kbd>
+                  )}
+                </div>
+
+                {/* Collapsible Filter Drawer Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setShowFilters((v) => !v)}
+                  className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-all active:scale-95 ${
+                    showFilters || activeFilterCount > 0
+                      ? "border-[#141416] bg-[#141416] text-white"
+                      : "border-[#141416]/15 bg-white text-[#141416] hover:bg-[#F5F3EE]"
+                  }`}
+                >
+                  <Filter className="h-3.5 w-3.5" />
+                  Filter
+                  {activeFilterCount > 0 && (
+                    <span className="font-mono-tech rounded-md bg-[#D92B2B] px-1.5 py-0.5 text-[10px] text-white">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                </button>
+
+                {hasAnyFilter && (
                   <button
                     type="button"
-                    onClick={() => setQuery("")}
-                    className="absolute top-2 right-2.5 text-slate-400 hover:text-slate-700"
-                    aria-label="Hapus pencarian"
+                    onClick={() => {
+                      setSelectedGenId(0);
+                      setSelectedSpecialMode(null);
+                      setSelectedType("all");
+                      setQuery("");
+                    }}
+                    className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-xl border border-red-200 bg-red-50 px-2.5 text-xs font-bold text-[#D92B2B] transition-all active:scale-95 hover:bg-red-100"
+                    title="Reset semua filter"
+                    aria-label="Reset semua filter"
                   >
-                    <X className="h-4 w-4" />
+                    <RotateCcw className="h-3.5 w-3.5" />
                   </button>
-                ) : (
-                  <kbd className="pointer-events-none absolute top-2 right-2.5 hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-400 sm:inline-block">
-                    /
-                  </kbd>
                 )}
               </div>
 
-              {hasActiveFilter && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedGenId(0);
-                    setSelectedSpecialMode(null);
-                    setSelectedType("all");
-                    setQuery("");
-                  }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
-                  title="Reset semua filter"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Reset</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Generation Strip — Labeled & thumb-friendly */}
-          <div className="space-y-1">
-            <span className="text-[11px] font-semibold text-slate-400">Generasi</span>
-            <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
-              {GENERATIONS.map((gen) => {
-                const active = selectedSpecialMode === null && gen.id === selectedGenId;
-                return (
+              {/* 1-Row Quick Mode Switcher (National Dex + All Special Modes) */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
                   <button
-                    key={gen.id}
                     type="button"
                     onClick={() => {
                       setSelectedSpecialMode(null);
-                      setSelectedGenId(gen.id);
+                      setSelectedGenId(0);
                     }}
-                    className={`min-h-9 shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
-                      active
-                        ? "border-red-600 bg-red-600 text-white shadow-xs"
-                        : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400"
+                    className={`min-h-9 shrink-0 rounded-xl border px-3 text-xs font-bold transition-all active:scale-95 ${
+                      selectedSpecialMode === null && selectedGenId === 0
+                        ? "border-[#D92B2B] bg-[#D92B2B] text-white shadow-xs"
+                        : "border-[#141416]/12 bg-[#F5F3EE] text-[#141416]/80 hover:border-[#141416]/35"
                     }`}
                   >
-                    {gen.label}
-                    {gen.id !== 0 && (
-                      <span className={`ml-1 font-normal ${active ? "text-white/85" : "text-slate-400"}`}>
-                        · {gen.region}
-                      </span>
-                    )}
+                    National Dex
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                  {SPECIAL_MODES.map((mode) => {
+                    const active = selectedSpecialMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedSpecialMode((prev) => (prev === mode.id ? null : mode.id))
+                        }
+                        className={`min-h-9 shrink-0 rounded-xl border px-3 text-xs font-bold transition-all active:scale-95 ${
+                          active
+                            ? "border-[#141416] bg-[#141416] text-white shadow-xs"
+                            : "border-[#141416]/12 bg-white text-[#141416]/80 hover:border-[#141416]/35"
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    );
+                  })}
+                </div>
 
-          {/* Special Modes & Forms Strip (Hisui, Mega/Primal, Gigantamax, Regional) */}
-          <div className="space-y-1">
-            <span className="text-[11px] font-semibold text-slate-400">
-              Mode & Form Khusus (Hisui · Mega · Gigantamax · Regional)
-            </span>
-            <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
-              {SPECIAL_MODES.map((mode) => {
-                const active = selectedSpecialMode === mode.id;
-                return (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() =>
-                      setSelectedSpecialMode((prev) => (prev === mode.id ? null : mode.id))
-                    }
-                    className={`min-h-9 shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
-                      active
-                        ? "border-slate-900 bg-slate-900 text-white shadow-xs"
-                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-400"
-                    }`}
-                  >
-                    {mode.label}
-                    <span className={`ml-1 font-normal ${active ? "text-white/75" : "text-slate-400"}`}>
-                      · {mode.hint}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Element Filter Strip — Color-coded dots for instant visual scanning */}
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] font-semibold text-slate-400">Elemen</span>
-              {loadingType && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
-            </div>
-            <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
-              {FILTER_TYPES.map((t) => {
-                const active = selectedType === t;
-                const dotColor = TYPE_DOT_COLORS[t];
-                return (
-                  <button
-                    key={t}
-                    type="button"
-                    onClick={() => setSelectedType(t)}
-                    className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold capitalize transition-all active:scale-95 ${
-                      active
-                        ? t === "all"
-                          ? "border-slate-900 bg-slate-900 text-white"
-                          : `${TYPE_COLORS[t] ?? "bg-slate-900 text-white"} ring-1 ring-slate-900/20`
-                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                    }`}
-                  >
-                    {dotColor && (
-                      <span className={`h-2 w-2 rounded-full ${dotColor}`} aria-hidden="true" />
-                    )}
-                    {t === "all" ? "Semua" : t}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {error && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
-            <span>{error}</span>
-            <button
-              type="button"
-              onClick={() => setReloadTick((t) => t + 1)}
-              className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Coba Lagi
-            </button>
-          </div>
-        )}
-
-        {/* Progressive National Dex Grid */}
-        {loading ? (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-busy="true">
-            {Array.from({ length: 10 }).map((_, idx) => (
-              <div
-                key={idx}
-                className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5 animate-pulse"
-              >
-                <div className="h-3 w-12 rounded bg-slate-200" />
-                <div className="h-24 rounded-xl bg-slate-100" />
-                <div className="h-4 w-24 rounded bg-slate-200" />
-                <div className="h-7 rounded-lg bg-slate-100" />
+                <span className="font-mono-tech hidden shrink-0 text-[11px] font-bold text-[#141416]/50 sm:inline">
+                  {filteredList.length} entri
+                </span>
               </div>
-            ))}
-          </div>
-        ) : filteredList.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
-            Tidak ada Pokémon yang cocok dengan kombinasi filter saat ini.
-          </div>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-              {displayedList.map((poke) => {
-                const inParty = party.some((p) => p.id === poke.id);
-                const inCompare = compareSlots.some((p) => p.id === poke.id);
-                const isBusy = loadingDetailId === poke.id;
 
-                return (
-                  <article
-                    key={poke.id}
-                    className="poke-card group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:border-red-300 hover:shadow-sm"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -right-4 -bottom-4 h-24 w-24 text-slate-900 opacity-0 transition-opacity duration-200 group-hover:opacity-[0.045]"
-                      viewBox="0 0 100 100"
-                      fill="none"
-                    >
-                      <circle cx="50" cy="50" r="44" stroke="currentColor" strokeWidth="8" />
-                      <line x1="6" y1="50" x2="94" y2="50" stroke="currentColor" strokeWidth="8" />
-                      <circle cx="50" cy="50" r="14" stroke="currentColor" strokeWidth="8" />
-                    </svg>
-
-                    <button
-                      type="button"
-                      onClick={() => openDetail(poke.id)}
-                      className="relative z-10 text-left focus:outline-none"
-                    >
-                      <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-stat">
-                        {poke.formCategory && poke.id > 10000 ? (
-                          <span
-                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${FORM_BADGE_LABELS[poke.formCategory].style}`}
+              {/* Collapsible Gen 1-9 & Element Filter Matrix */}
+              {showFilters && (
+                <div className="border-t border-[#141416]/10 pt-3 space-y-3">
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#141416]/45">
+                      Generasi
+                    </span>
+                    <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+                      {GENERATIONS.map((gen) => {
+                        const active = selectedSpecialMode === null && gen.id === selectedGenId;
+                        return (
+                          <button
+                            key={gen.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSpecialMode(null);
+                              setSelectedGenId(gen.id);
+                            }}
+                            className={`min-h-9 shrink-0 rounded-xl border px-3 text-xs font-semibold transition-all active:scale-95 ${
+                              active
+                                ? "border-[#D92B2B] bg-[#D92B2B] text-white"
+                                : "border-[#141416]/12 bg-[#F5F3EE] text-[#141416]/80 hover:border-[#141416]/35"
+                            }`}
                           >
-                            {FORM_BADGE_LABELS[poke.formCategory].label}
-                          </span>
-                        ) : (
-                          <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
-                        )}
-                        {isBusy && <Loader2 className="h-3 w-3 animate-spin text-red-600" />}
-                      </div>
-
-                      <div className="my-2 flex h-24 items-center justify-center rounded-xl bg-slate-50 p-2">
-                        <img
-                          src={poke.artwork}
-                          alt={poke.name}
-                          width={80}
-                          height={80}
-                          loading="lazy"
-                          decoding="async"
-                          className="h-20 w-20 object-contain transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-105"
-                        />
-                      </div>
-
-                      <h2 className="truncate text-sm font-bold text-slate-900">
-                        {capitalize(poke.name)}
-                      </h2>
-                    </button>
-
-                    <div className="relative z-10 mt-3 grid grid-cols-2 gap-1.5 border-t border-slate-100 pt-2.5">
-                      <button
-                        type="button"
-                        onClick={() => togglePartyById(poke.id)}
-                        className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold transition-all active:scale-95 ${
-                          inParty
-                            ? "bg-emerald-600 text-white shadow-2xs"
-                            : "bg-slate-100 text-slate-800 hover:bg-slate-200"
-                        }`}
-                      >
-                        {inParty ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-                        {inParty ? "Di Party" : "Party"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => addToCompareById(poke.id)}
-                        className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold transition-all active:scale-95 ${
-                          inCompare
-                            ? "bg-red-600 text-white shadow-2xs"
-                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                        }`}
-                        title="Bandingkan statistik"
-                        aria-label={`Bandingkan ${poke.name}`}
-                      >
-                        <Swords className="h-3.5 w-3.5" />
-                        {inCompare ? "Dipilih" : "Adu"}
-                      </button>
+                            {gen.label}
+                            {gen.id !== 0 && (
+                              <span
+                                className={`ml-1 font-normal ${
+                                  active ? "text-white/85" : "text-[#141416]/45"
+                                }`}
+                              >
+                                · {gen.region}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
-                  </article>
-                );
-              })}
-            </div>
+                  </div>
 
-            {/* Automatic Infinite Scroll Sentinel */}
-            {visibleCount < filteredList.length && (
-              <div ref={sentinelRef} className="flex justify-center py-6 text-xs text-slate-400">
-                Menampilkan {displayedList.length} dari {filteredList.length} Pokémon...
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#141416]/45">
+                        Elemen
+                      </span>
+                      {loadingType && (
+                        <Loader2 className="h-3 w-3 animate-spin text-[#141416]/50" />
+                      )}
+                    </div>
+                    <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+                      {FILTER_TYPES.map((t) => {
+                        const active = selectedType === t;
+                        const dotColor = TYPE_DOT_COLORS[t];
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() => setSelectedType(t)}
+                            className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold capitalize transition-all active:scale-95 ${
+                              active
+                                ? t === "all"
+                                  ? "border-[#141416] bg-[#141416] text-white"
+                                  : `${TYPE_COLORS[t] ?? "bg-[#141416] text-white"} ring-1 ring-[#141416]/25`
+                                : "border-[#141416]/12 bg-white text-[#141416]/80 hover:bg-[#F5F3EE]"
+                            }`}
+                          >
+                            {dotColor && (
+                              <span
+                                className={`h-2 w-2 rounded-full ${dotColor}`}
+                                aria-hidden="true"
+                              />
+                            )}
+                            {t === "all" ? "Semua" : t}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {error && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-800">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setReloadTick((t) => t + 1)}
+                  className="inline-flex min-h-9 items-center gap-1 rounded-lg bg-[#D92B2B] px-3 text-xs font-bold text-white hover:bg-red-700"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Coba Lagi
+                </button>
               </div>
             )}
-          </>
-        )}
+
+            {/* Tactile Specimen Grid */}
+            {loading ? (
+              <div
+                className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4"
+                aria-busy="true"
+              >
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-2xl border border-[#141416]/10 bg-[#FDFCFA] p-3.5 space-y-2.5 animate-pulse"
+                  >
+                    <div className="h-3 w-12 rounded bg-[#141416]/10" />
+                    <div className="h-24 rounded-xl bg-[#EFECE6]" />
+                    <div className="h-4 w-24 rounded bg-[#141416]/10" />
+                    <div className="h-8 rounded-xl bg-[#EFECE6]" />
+                  </div>
+                ))}
+              </div>
+            ) : filteredList.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-[#141416]/20 bg-[#FDFCFA] p-12 text-center text-sm text-[#141416]/60">
+                Tidak ada Pokémon yang cocok dengan kombinasi filter saat ini.
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                  {displayedList.map((poke) => {
+                    const inParty = party.some((p) => p.id === poke.id);
+                    const inCompare = compareSlots.some((p) => p.id === poke.id);
+                    const isSelected = activePokemon?.id === poke.id;
+                    const isBusy = loadingDetailId === poke.id;
+
+                    return (
+                      <article
+                        key={poke.id}
+                        className={`poke-card group relative flex flex-col justify-between overflow-hidden rounded-2xl border bg-[#FDFCFA] p-3 transition-all duration-200 ${
+                          isSelected
+                            ? "border-[#D92B2B] ring-1 ring-[#D92B2B] shadow-sm"
+                            : "border-[#141416]/12 hover:border-[#141416]/35 hover:shadow-sm"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => selectPokemon(poke.id, "base", true)}
+                          className="relative z-10 text-left focus:outline-none"
+                        >
+                          <div className="flex items-center justify-between text-[11px]">
+                            {poke.formCategory && poke.id > 10000 ? (
+                              <span
+                                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${FORM_BADGE_LABELS[poke.formCategory].style}`}
+                              >
+                                {FORM_BADGE_LABELS[poke.formCategory].label}
+                              </span>
+                            ) : (
+                              <span className="font-mono-tech font-bold text-[#141416]/45">
+                                {formatDexNo(poke.id)}
+                              </span>
+                            )}
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D92B2B]" />
+                            ) : isSelected ? (
+                              <span className="h-2 w-2 rounded-full bg-[#D92B2B]" />
+                            ) : null}
+                          </div>
+
+                          {/* Dot-Matrix Specimen Pad */}
+                          <div className="dot-specimen-pad my-2 flex h-24 items-center justify-center rounded-xl border border-[#141416]/6 bg-[#F5F3EE]/80 p-2">
+                            <img
+                              src={poke.artwork}
+                              alt={poke.name}
+                              width={80}
+                              height={80}
+                              loading="lazy"
+                              decoding="async"
+                              className="h-20 w-20 object-contain drop-shadow-2xs transition-transform duration-200 group-hover:-translate-y-1 group-hover:scale-105"
+                            />
+                          </div>
+
+                          <h2 className="font-display truncate text-sm font-bold text-[#141416]">
+                            {capitalize(poke.name)}
+                          </h2>
+                        </button>
+
+                        <div className="relative z-10 mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#141416]/8 pt-2.5">
+                          <button
+                            type="button"
+                            onClick={() => togglePartyById(poke.id)}
+                            className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition-all active:scale-95 ${
+                              inParty
+                                ? "bg-emerald-600 text-white shadow-2xs"
+                                : "bg-[#EFECE6] text-[#141416] hover:bg-[#E4E0D8]"
+                            }`}
+                          >
+                            {inParty ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Plus className="h-3.5 w-3.5" />
+                            )}
+                            {inParty ? "Di Party" : "Party"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addToCompareById(poke.id)}
+                            className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition-all active:scale-95 ${
+                              inCompare
+                                ? "bg-[#D92B2B] text-white shadow-2xs"
+                                : "border border-[#141416]/12 bg-white text-[#141416]/80 hover:bg-[#F5F3EE]"
+                            }`}
+                            title="Bandingkan statistik"
+                            aria-label={`Bandingkan ${poke.name}`}
+                          >
+                            <Swords className="h-3.5 w-3.5" />
+                            {inCompare ? "Dipilih" : "Adu"}
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+
+                {visibleCount < filteredList.length && (
+                  <div
+                    ref={sentinelRef}
+                    className="font-mono-tech flex justify-center py-6 text-xs text-[#141416]/50"
+                  >
+                    Menampilkan {displayedList.length} / {filteredList.length} entri...
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* RIGHT COLUMN (Desktop Only): Sticky Live Pokédex Field Inspector */}
+          <aside className="hidden lg:sticky lg:top-20 lg:block lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto no-scrollbar">
+            {activePokemon ? (
+              <PokemonInspector
+                pokemon={activePokemon}
+                speciesGenus={speciesGenus}
+                speciesFlavor={speciesFlavor}
+                speciesVarieties={speciesVarieties}
+                evolutions={evolutions}
+                loadingEvo={loadingEvo}
+                showShiny={showShiny}
+                onToggleShiny={() => setShowShiny((v) => !v)}
+                isSpeaking={isSpeaking}
+                onSpeak={speakDexEntry}
+                onPlayCry={playCry}
+                modalTab={modalTab}
+                onTabChange={setModalTab}
+                draftBuild={draftBuild}
+                onBuildChange={handleBuildChange}
+                inParty={party.some((p) => p.id === activePokemon.id)}
+                onToggleParty={() => togglePartyById(activePokemon.id)}
+                onAddToCompare={() => addToCompareById(activePokemon.id)}
+                onSelectPokemonId={(id, tab) => selectPokemon(id, tab ?? modalTab, false)}
+                onToast={setToast}
+              />
+            ) : (
+              <div className="rounded-2xl border border-dashed border-[#141416]/20 bg-[#FDFCFA] p-10 text-center text-xs text-[#141416]/55">
+                Pilih Pokémon di sebelah kiri untuk memindai statistik, form, dan build kompetitif.
+              </div>
+            )}
+          </aside>
+        </div>
       </main>
 
-      {/* Detail Modal (Dynamic Type-Themed Hero + Anime Dex Entry & Voice + IV/EV Calculator) */}
-      {activePokemon && (
+      {/* Mobile / Tablet Bottom-Sheet Inspector (< lg) */}
+      {mobileSheetOpen && activePokemon && (
         <div
-          onClick={() => setActivePokemon(null)}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+          onClick={() => setMobileSheetOpen(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#141416]/60 backdrop-blur-[2px] lg:hidden"
           role="dialog"
           aria-modal="true"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white shadow-xl sm:rounded-2xl"
+            className="max-h-[92vh] w-full max-w-lg overflow-y-auto"
           >
-            {/* Dynamic Type-Themed Hero */}
-            <div
-              className={`relative overflow-hidden p-5 ${
-                TYPE_HERO_THEMES[activePokemon.types[0]] ??
-                "bg-gradient-to-br from-slate-100 to-slate-200 text-slate-900"
-              }`}
-            >
-              <svg
-                aria-hidden="true"
-                className="pointer-events-none absolute -right-6 -bottom-6 h-40 w-40 opacity-[0.12]"
-                viewBox="0 0 100 100"
-                fill="none"
-              >
-                <circle cx="50" cy="50" r="44" stroke="currentColor" strokeWidth="8" />
-                <line x1="6" y1="50" x2="94" y2="50" stroke="currentColor" strokeWidth="8" />
-                <circle cx="50" cy="50" r="14" fill="white" stroke="currentColor" strokeWidth="8" />
-              </svg>
-
-              <div className="relative z-10 flex items-start justify-between">
-                <div>
-                  <span className="font-mono text-xs font-bold opacity-75">
-                    {formatDexNo(activePokemon.id)}
-                  </span>
-                  <h2 className="text-xl font-extrabold tracking-tight">
-                    {capitalize(activePokemon.name)}
-                  </h2>
-                  {speciesGenus && (
-                    <p className="text-xs font-semibold opacity-80">{speciesGenus}</p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={(activePokemon.speciesId ?? activePokemon.id) <= 1}
-                    onClick={() => openDetail((activePokemon.speciesId ?? activePokemon.id) - 1)}
-                    className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white disabled:opacity-30"
-                    aria-label="Pokémon sebelumnya"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={(activePokemon.speciesId ?? activePokemon.id) >= 1025}
-                    onClick={() => openDetail((activePokemon.speciesId ?? activePokemon.id) + 1)}
-                    className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white disabled:opacity-30"
-                    aria-label="Pokémon berikutnya"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setActivePokemon(null)}
-                    className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white"
-                    aria-label="Tutup modal"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Alternate Form Switcher (Normal / Mega / Gigantamax / Hisui / Regional) */}
-              {speciesVarieties.length > 1 && (
-                <div className="relative z-10 mt-3 flex flex-wrap gap-1.5">
-                  {speciesVarieties.map((v) => {
-                    const isCurrentForm = v.id === activePokemon.id;
-                    return (
-                      <button
-                        key={v.id}
-                        type="button"
-                        onClick={() => openDetail(v.id, modalTab)}
-                        className={`min-h-8 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all active:scale-95 ${
-                          isCurrentForm
-                            ? "bg-slate-900 text-white shadow-xs"
-                            : "bg-white/75 text-slate-800 hover:bg-white"
-                        }`}
-                      >
-                        {v.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="relative z-10 mt-2 flex flex-col items-center">
-                <img
-                  src={showShiny ? activePokemon.shinyArtwork : activePokemon.artwork}
-                  alt={activePokemon.name}
-                  className="h-36 w-36 object-contain drop-shadow-sm"
-                />
-
-                <div className="mt-2 flex gap-1.5">
-                  {activePokemon.types.map((t) => (
-                    <span
-                      key={t}
-                      className={`rounded-md border px-2.5 py-0.5 text-xs font-semibold capitalize shadow-2xs ${
-                        TYPE_COLORS[t] ?? "bg-white/90 text-slate-700"
-                      }`}
-                    >
-                      {t}
-                    </span>
-                  ))}
-                </div>
-
-                {/* Unified Media Action Dock below artwork */}
-                <div className="mt-3 inline-flex flex-wrap items-center justify-center gap-1 rounded-xl bg-white/75 p-1 backdrop-blur-xs">
-                  <button
-                    type="button"
-                    onClick={speakDexEntry}
-                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
-                      isSpeaking
-                        ? "bg-sky-600 text-white shadow-xs"
-                        : "text-slate-800 hover:bg-white"
-                    }`}
-                    title="Bacakan entri Pokédex seperti di anime"
-                  >
-                    <Radio className="h-3.5 w-3.5" />
-                    Dex Voice
-                  </button>
-                  {activePokemon.cryUrl && (
-                    <button
-                      type="button"
-                      onClick={() => playCry(activePokemon.cryUrl)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 transition-all active:scale-95 hover:bg-white"
-                      title="Putar suara Cry Pokémon"
-                    >
-                      <Volume2 className="h-3.5 w-3.5 text-red-600" />
-                      Cry
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowShiny((v) => !v)}
-                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
-                      showShiny
-                        ? "bg-amber-400 text-slate-950 shadow-xs"
-                        : "text-slate-700 hover:bg-white"
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {showShiny ? "Shiny ON" : "Shiny"}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-4">
-              {/* Anime Pokédex Entry (Flavor Text) */}
-              {speciesFlavor && (
-                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
-                  <strong className="text-slate-900">Entri Pokédex:</strong> {speciesFlavor}
-                </p>
-              )}
-
-            {/* Quick In-Modal Actions moved to sticky footer for thumb reach */}
-
-            <div className="grid grid-cols-3 gap-2 text-center text-xs tabular-stat">
-              <div className="rounded-xl bg-slate-50 p-2.5">
-                <p className="text-slate-400">Tinggi</p>
-                <p className="mt-0.5 font-bold text-slate-900">{activePokemon.heightMeters} m</p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-2.5">
-                <p className="text-slate-400">Berat</p>
-                <p className="mt-0.5 font-bold text-slate-900">{activePokemon.weightKg} kg</p>
-              </div>
-              <div className="rounded-xl bg-slate-50 p-2.5">
-                <p className="text-slate-400">Total BST</p>
-                <p className="mt-0.5 font-bold text-red-600">{activePokemon.totalStats}</p>
-              </div>
-            </div>
-
-            {/* Stat Mode Switcher: Base Stats vs Competitive IV/EV Calculator */}
-            <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setModalTab("base")}
-                className={`min-h-9 rounded-lg py-1.5 transition-colors ${
-                  modalTab === "base"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                Base Stats
-              </button>
-              <button
-                type="button"
-                onClick={() => setModalTab("build")}
-                className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-lg py-1.5 transition-colors ${
-                  modalTab === "build"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-500 hover:text-slate-900"
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5 text-red-600" />
-                IV / EV Build
-              </button>
-            </div>
-
-            {modalTab === "base" ? (
-              <>
-                <div className="space-y-2">
-                  {activePokemon.stats.map((s) => (
-                    <div
-                      key={s.name}
-                      className="grid grid-cols-[64px_36px_1fr] items-center gap-2 text-xs tabular-stat"
-                    >
-                      <span className="font-medium text-slate-500">{s.label}</span>
-                      <span className="text-right font-bold text-slate-900">{s.value}</span>
-                      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className={`h-full rounded-full transition-all ${getStatBarColor(s.value)}`}
-                          style={{ width: `${Math.min(100, (s.value / 180) * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                <p className="text-xs text-slate-500">
-                  <strong className="text-slate-700">Abilities:</strong>{" "}
-                  <span className="capitalize">{activePokemon.abilities.join(", ")}</span>
-                </p>
-              </>
-            ) : (
-              <StatCalculator
-                pokemon={activePokemon}
-                build={draftBuild}
-                onChange={handleBuildChange}
-                onCopySuccess={(msg) => setToast(msg)}
-              />
-            )}
-
-            {/* Evolution Chain Viewer */}
-            <div className="border-t border-slate-100 pt-4">
-              <p className="text-xs font-bold text-slate-700">Alur Evolusi</p>
-              {loadingEvo ? (
-                <p className="mt-2 text-xs text-slate-400">Memuat alur evolusi...</p>
-              ) : evolutions.length <= 1 ? (
-                <p className="mt-1.5 text-xs text-slate-400">Tidak memiliki evolusi lanjutan.</p>
-              ) : (
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  {evolutions.map((stage, idx) => {
-                    const isCurrent = stage.id === activePokemon.id;
-                    return (
-                      <div key={stage.id} className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openDetail(stage.id)}
-                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                            isCurrent
-                              ? "border-slate-900 bg-slate-900 text-white"
-                              : "border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400"
-                          }`}
-                        >
-                          <img
-                            src={stage.artwork}
-                            alt={stage.name}
-                            className="h-6 w-6 object-contain"
-                          />
-                          <span>{capitalize(stage.name)}</span>
-                        </button>
-                        {idx < evolutions.length - 1 && (
-                          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-            </div>
-
-            {/* Sticky Bottom Action Bar in Detail Modal */}
-            <div className="sticky bottom-0 z-20 grid grid-cols-2 gap-2 border-t border-slate-200 bg-white/95 px-5 py-3 backdrop-blur">
-              <button
-                type="button"
-                onClick={() => togglePartyById(activePokemon.id)}
-                className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-all active:scale-95 ${
-                  party.some((p) => p.id === activePokemon.id)
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "bg-slate-900 text-white hover:bg-slate-800"
-                }`}
-              >
-                {party.some((p) => p.id === activePokemon.id) ? (
-                  <>
-                    <Check className="h-4 w-4" /> Di Party
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-4 w-4" /> Masuk Party
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => addToCompareById(activePokemon.id)}
-                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition-all active:scale-95 hover:bg-slate-50"
-              >
-                <Swords className="h-4 w-4 text-red-600" />
-                Adu Statistik
-              </button>
-            </div>
+            <PokemonInspector
+              pokemon={activePokemon}
+              speciesGenus={speciesGenus}
+              speciesFlavor={speciesFlavor}
+              speciesVarieties={speciesVarieties}
+              evolutions={evolutions}
+              loadingEvo={loadingEvo}
+              showShiny={showShiny}
+              onToggleShiny={() => setShowShiny((v) => !v)}
+              isSpeaking={isSpeaking}
+              onSpeak={speakDexEntry}
+              onPlayCry={playCry}
+              modalTab={modalTab}
+              onTabChange={setModalTab}
+              draftBuild={draftBuild}
+              onBuildChange={handleBuildChange}
+              inParty={party.some((p) => p.id === activePokemon.id)}
+              onToggleParty={() => togglePartyById(activePokemon.id)}
+              onAddToCompare={() => addToCompareById(activePokemon.id)}
+              onSelectPokemonId={(id, tab) => selectPokemon(id, tab ?? modalTab, true)}
+              onToast={setToast}
+              onClose={() => setMobileSheetOpen(false)}
+            />
           </div>
         </div>
       )}
 
-      {/* My Party Modal */}
+      {/* My Party & Weakness Analyzer Modal */}
       {showPartyModal && (
         <div
           onClick={() => setShowPartyModal(false)}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#141416]/60 backdrop-blur-[2px] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 sm:rounded-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#141416]/15 bg-[#FDFCFA] p-6 shadow-xl space-y-4 sm:rounded-2xl"
           >
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-extrabold text-slate-900">
+                <h2 className="font-display text-lg font-bold text-[#141416]">
                   My Party ({party.length}/6)
                 </h2>
-                <p className="text-xs text-slate-500 tabular-stat">
+                <p className="font-mono-tech text-xs text-[#141416]/60">
                   Total Power tim (BST): <strong>{partyTotalBst}</strong>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPartyModal(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl bg-[#EFECE6] text-[#141416] hover:bg-[#E4E0D8]"
+                aria-label="Tutup Party"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {party.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
-                Belum ada Pokémon di Party. Klik tombol <strong>+ Party</strong> pada kartu Pokémon untuk menyusun timmu!
+              <p className="rounded-xl border border-dashed border-[#141416]/20 p-8 text-center text-xs text-[#141416]/60">
+                Belum ada Pokémon di Party. Tekan tombol <strong>+ Party</strong> di kartu Pokémon untuk menyusun timmu.
               </p>
             ) : (
               <div className="space-y-4">
@@ -1227,34 +1082,36 @@ export default function App() {
                     return (
                       <div
                         key={p.id}
-                        className="relative flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3 text-center"
+                        className="relative flex flex-col items-center rounded-xl border border-[#141416]/12 bg-[#F5F3EE] p-3 text-center"
                       >
                         <button
                           type="button"
                           onClick={() => togglePartyById(p.id)}
-                          className="absolute top-2 right-2 text-slate-400 hover:text-red-600"
+                          className="absolute top-2 right-2 text-[#141416]/40 hover:text-[#D92B2B]"
                           aria-label={`Hapus ${p.name}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                         <img src={p.artwork} alt={p.name} className="h-14 w-14 object-contain" />
-                        <p className="mt-1 text-xs font-bold text-slate-900">{capitalize(p.name)}</p>
-                        <p className="text-[10px] font-semibold text-slate-600 tabular-stat">
+                        <p className="font-display mt-1 text-xs font-bold text-[#141416]">
+                          {capitalize(p.name)}
+                        </p>
+                        <p className="font-mono-tech text-[10px] font-bold text-[#141416]/65">
                           Lv.{memberBuild.level} · {memberBuild.nature}
                         </p>
-                        <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-400 tabular-stat">
+                        <p className="mt-0.5 line-clamp-1 text-[10px] text-[#141416]/50">
                           {summarizeEvs(memberBuild.evs)}
                         </p>
                         <button
                           type="button"
                           onClick={() => {
                             setShowPartyModal(false);
-                            openDetail(p.id, "build");
+                            selectPokemon(p.id, "build", true);
                           }}
-                          className="mt-2 inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:border-slate-400"
+                          className="mt-2 inline-flex min-h-8 items-center gap-1 rounded-lg border border-[#141416]/15 bg-white px-2.5 py-1 text-[10px] font-bold text-[#141416] hover:border-[#141416]"
                         >
-                          <SlidersHorizontal className="h-3 w-3 text-red-600" />
-                          Edit IV/EV
+                          <SlidersHorizontal className="h-3 w-3 text-[#D92B2B]" />
+                          Edit Build
                         </button>
                       </div>
                     );
@@ -1264,20 +1121,20 @@ export default function App() {
                 <button
                   type="button"
                   onClick={copyShowdownTeam}
-                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 py-2.5 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-[#141416] text-xs font-bold text-white transition-all active:scale-95 hover:bg-[#27272A]"
                 >
                   <Copy className="h-3.5 w-3.5" />
                   Copy Showdown Team ({party.length} Pokémon)
                 </button>
 
-                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                <div className="rounded-xl border border-[#141416]/12 bg-[#F5F3EE] p-4 space-y-3">
                   <div>
-                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-[#D92B2B]">
                       <ShieldAlert className="h-3.5 w-3.5" />
                       Kelemahan Elemen Tim
                     </p>
                     {partyBalance.weaknesses.length === 0 ? (
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="mt-1 text-xs text-[#141416]/60">
                         Belum ada kelemahan ganda yang menonjol.
                       </p>
                     ) : (
@@ -1296,13 +1153,13 @@ export default function App() {
                     )}
                   </div>
 
-                  <div className="border-t border-slate-200 pt-3">
+                  <div className="border-t border-[#141416]/10 pt-3">
                     <p className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                       <ShieldCheck className="h-3.5 w-3.5" />
                       Pertahanan Terkuat Tim
                     </p>
                     {partyBalance.resistances.length === 0 ? (
-                      <p className="mt-1 text-xs text-slate-500">
+                      <p className="mt-1 text-xs text-[#141416]/60">
                         Tambahkan anggota tim untuk melihat coverage pertahanan.
                       </p>
                     ) : (
@@ -1331,39 +1188,43 @@ export default function App() {
       {showCompareModal && (
         <div
           onClick={() => setShowCompareModal(false)}
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[#141416]/60 backdrop-blur-[2px] sm:items-center sm:p-4"
           role="dialog"
           aria-modal="true"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg rounded-t-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-5 sm:rounded-2xl"
+            className="w-full max-w-lg rounded-t-3xl border border-[#141416]/15 bg-[#FDFCFA] p-6 shadow-xl space-y-5 sm:rounded-2xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-slate-900">Adu Base Stats</h2>
+              <h2 className="font-display text-lg font-bold text-[#141416]">Adu Base Stats</h2>
               <button
                 type="button"
                 onClick={() => setShowCompareModal(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+                className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-xl bg-[#EFECE6] text-[#141416] hover:bg-[#E4E0D8]"
+                aria-label="Tutup Compare"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
             {compareSlots.length < 2 ? (
-              <p className="rounded-xl border border-dashed border-slate-200 p-8 text-center text-xs text-slate-500">
-                Pilih <strong>2 Pokémon</strong> dengan menekan ikon pedang (⚔️) di kartu Pokémon untuk membandingkan statistiknya.
+              <p className="rounded-xl border border-dashed border-[#141416]/20 p-8 text-center text-xs text-[#141416]/60">
+                Pilih <strong>2 Pokémon</strong> dengan tombol <strong>Adu</strong> di kartu Pokémon untuk membandingkan statistiknya.
               </p>
             ) : (
               <>
                 <div className="grid grid-cols-2 gap-4 text-center">
                   {compareSlots.map((p) => (
-                    <div key={p.id} className="rounded-xl bg-slate-50 p-3">
+                    <div
+                      key={p.id}
+                      className="dot-specimen-pad rounded-xl border border-[#141416]/10 bg-[#F5F3EE] p-3"
+                    >
                       <img src={p.artwork} alt={p.name} className="mx-auto h-20 w-20 object-contain" />
-                      <p className="mt-1 text-sm font-extrabold text-slate-900">
+                      <p className="font-display mt-1 text-sm font-bold text-[#141416]">
                         {capitalize(p.name)}
                       </p>
-                      <p className="text-xs font-semibold text-red-600 tabular-stat">
+                      <p className="font-mono-tech text-xs font-bold text-[#D92B2B]">
                         Total BST: {p.totalStats}
                       </p>
                     </div>
@@ -1377,34 +1238,36 @@ export default function App() {
                     return (
                       <div
                         key={s.name}
-                        className="grid grid-cols-[44px_1fr_70px_1fr_44px] items-center gap-2 text-xs tabular-stat"
+                        className="font-mono-tech grid grid-cols-[40px_1fr_68px_1fr_40px] items-center gap-2 text-xs"
                       >
                         <span
                           className={`text-right font-bold ${
-                            a >= b ? "text-emerald-700" : "text-slate-400"
+                            a >= b ? "text-emerald-700" : "text-[#141416]/40"
                           }`}
                         >
                           {a}
                         </span>
-                        <div className="flex h-2 justify-end overflow-hidden rounded-full bg-slate-100">
+                        <div className="flex h-2 justify-end overflow-hidden rounded-full bg-[#141416]/8">
                           <div
                             className={`h-full rounded-full ${
-                              a >= b ? "bg-emerald-600" : "bg-slate-400"
+                              a >= b ? "bg-emerald-600" : "bg-[#141416]/30"
                             }`}
                             style={{ width: `${Math.min(100, (a / 180) * 100)}%` }}
                           />
                         </div>
-                        <span className="text-center font-semibold text-slate-500">{s.label}</span>
-                        <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                        <span className="font-sans text-center font-semibold text-[#141416]/60">
+                          {s.label}
+                        </span>
+                        <div className="h-2 overflow-hidden rounded-full bg-[#141416]/8">
                           <div
                             className={`h-full rounded-full ${
-                              b >= a ? "bg-emerald-600" : "bg-slate-400"
+                              b >= a ? "bg-emerald-600" : "bg-[#141416]/30"
                             }`}
                             style={{ width: `${Math.min(100, (b / 180) * 100)}%` }}
                           />
                         </div>
                         <span
-                          className={`font-bold ${b >= a ? "text-emerald-700" : "text-slate-400"}`}
+                          className={`font-bold ${b >= a ? "text-emerald-700" : "text-[#141416]/40"}`}
                         >
                           {b}
                         </span>
@@ -1417,7 +1280,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setCompareSlots([])}
-                    className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                    className="min-h-9 rounded-xl border border-[#141416]/15 px-3.5 text-xs font-bold text-[#141416] hover:bg-[#F5F3EE]"
                   >
                     Reset Pilihan
                   </button>
