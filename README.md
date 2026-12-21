@@ -4,9 +4,9 @@ PokéVault is a fast National Pokédex, 6-slot Party Builder, and competitive IV
 
 ## Features
 
-- **Full 1,025 National Dex (Gen 1–9)**: Browse all Pokémon immediately with generation tabs (Kanto through Paldea), element filtering, instant search by name or Dex number, and automatic progressive scrolling.
-- **Detail Inspector**: Official artwork, Shiny toggle, original Pokémon Cry audio playback, Base Stats, abilities, Prev/Next switcher, and a clickable Evolution Chain viewer.
-- **Competitive IV / EV & Nature Calculator**: Real-time Gen 3–9 stat calculation for Level 50 (VGC) and Level 100, all 25 Natures with `+10% / -10%` indicators, IV (`0–31`) and EV (`0–252`, total cap `510`) controls, quick presets (Physical, Special, Bulky, Trick Room), and one-click Pokémon Showdown set copy.
+- **Full National Dex (Gen 1–9) & Special Forms**: Browse all 1,025 Pokémon plus dedicated filters and an in-modal Form Switcher for **Hisui** (*Legends: Arceus*), **Mega & Primal Evolution**, **Gigantamax**, and **Alola / Galar / Paldea** regional forms.
+- **Detail Inspector**: Modern Rotom-Classic interface with dynamic 18-type hero themes, official artwork, Shiny toggle, original Pokémon Cry audio, **Dex Voice** (Web Speech API) reading official Pokédex entries, Prev/Next switcher, and a clickable Evolution Chain viewer.
+- **Competitive IV / EV, Nature & Battle Gimmicks**: Real-time Gen 3–9 stat calculation for Level 50 (VGC) and Level 100, all 25 Natures, IV (`0–31`) & EV (`0–252`, total cap `510`) with 1-tap `Max/0`, plus **Terastallize (18 Tera Types + Stellar)**, **Dynamax (`HP ×2`)**, **18 Z-Crystals** (with Z-Move names), and one-click Pokémon Showdown export.
 - **6-Slot Party Builder & Weakness Analyzer**: Save your team and each member's custom IV/EV build in `localStorage`, inspect live 18-type defensive weaknesses and resistances, and export the full squad in Pokémon Showdown format.
 - **Side-by-Side Stat Compare**: Compare any two Pokémon with per-stat winner highlights.
 

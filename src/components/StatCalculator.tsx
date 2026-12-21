@@ -1,4 +1,4 @@
-import { Copy, Check } from "lucide-react";
+import { Copy, Check, Gem, Zap, Maximize2 } from "lucide-react";
 import { useState } from "react";
 import type { PokemonDetail } from "../lib/pokeapi";
 import {
@@ -8,6 +8,8 @@ import {
   MAX_TOTAL_EV,
   NATURES,
   SHOWDOWN_STAT_ABBR,
+  TERA_TYPES,
+  Z_CRYSTALS,
   calculateFinalStats,
   clampEvChange,
   clampIv,
@@ -115,6 +117,74 @@ export function StatCalculator({
             ))}
           </select>
         </label>
+      </div>
+
+      {/* Battle Gimmicks: Terastallize (Crystal), Z-Crystal (Batu Z), Dynamax (HP x2) */}
+      <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[11px] font-bold text-slate-700">
+            Battle Gimmick (Tera · Batu Z · Dynamax)
+          </span>
+          <button
+            type="button"
+            onClick={() => onChange({ ...build, dynamax: !build.dynamax })}
+            className={`inline-flex min-h-8 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all active:scale-95 ${
+              build.dynamax
+                ? "bg-rose-600 text-white shadow-xs"
+                : "border border-slate-200 bg-white text-slate-700 hover:border-slate-400"
+            }`}
+          >
+            <Maximize2 className="h-3 w-3" />
+            {build.dynamax ? "Dynamax ON (HP ×2)" : "Dynamax (HP ×2)"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+              <Gem className="h-3 w-3 text-sky-600" />
+              Tera Crystal (Gen 9)
+            </span>
+            <select
+              value={build.teraType ?? ""}
+              onChange={(e) => onChange({ ...build, teraType: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium capitalize text-slate-900 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="">Tanpa Terastallize</option>
+              {TERA_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  Tera {t}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block space-y-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+              <Zap className="h-3 w-3 text-amber-500" />
+              Z-Crystal / Batu Z (Gen 7)
+            </span>
+            <select
+              value={build.zCrystal ?? ""}
+              onChange={(e) => onChange({ ...build, zCrystal: e.target.value })}
+              className="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-slate-900 focus:outline-none"
+            >
+              <option value="">Tanpa Batu Z</option>
+              {Z_CRYSTALS.map((z) => (
+                <option key={z.name} value={z.name}>
+                  {z.name} ({z.type})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {build.zCrystal && (
+          <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+            <strong>Z-Move aktif:</strong>{" "}
+            {Z_CRYSTALS.find((z) => z.name === build.zCrystal)?.zMove}
+          </p>
+        )}
       </div>
 
       {/* Quick Competitive Presets */}

@@ -10,12 +10,64 @@ export interface NatureInfo {
   minus: StatKey | null;
 }
 
+export interface ZCrystalInfo {
+  name: string;
+  type: string;
+  zMove: string;
+}
+
+export const TERA_TYPES = [
+  "normal",
+  "fire",
+  "water",
+  "electric",
+  "grass",
+  "ice",
+  "fighting",
+  "poison",
+  "ground",
+  "flying",
+  "psychic",
+  "bug",
+  "rock",
+  "ghost",
+  "dragon",
+  "dark",
+  "steel",
+  "fairy",
+  "stellar",
+] as const;
+
+export const Z_CRYSTALS: ZCrystalInfo[] = [
+  { name: "Normalium Z", type: "normal", zMove: "Breakneck Blitz" },
+  { name: "Firium Z", type: "fire", zMove: "Inferno Overdrive" },
+  { name: "Waterium Z", type: "water", zMove: "Hydro Vortex" },
+  { name: "Electrium Z", type: "electric", zMove: "Gigavolt Havoc" },
+  { name: "Grassium Z", type: "grass", zMove: "Bloom Doom" },
+  { name: "Icium Z", type: "ice", zMove: "Subzero Slammer" },
+  { name: "Fightinium Z", type: "fighting", zMove: "All-Out Pummeling" },
+  { name: "Poisonium Z", type: "poison", zMove: "Acid Downpour" },
+  { name: "Groundium Z", type: "ground", zMove: "Tectonic Rage" },
+  { name: "Flyinium Z", type: "flying", zMove: "Supersonic Skystrike" },
+  { name: "Psychium Z", type: "psychic", zMove: "Shattered Psyche" },
+  { name: "Buginium Z", type: "bug", zMove: "Savage Spin-Out" },
+  { name: "Rockium Z", type: "rock", zMove: "Continental Crush" },
+  { name: "Ghostium Z", type: "ghost", zMove: "Never-Ending Nightmare" },
+  { name: "Dragonium Z", type: "dragon", zMove: "Devastating Drake" },
+  { name: "Darkinium Z", type: "dark", zMove: "Black Hole Eclipse" },
+  { name: "Steelium Z", type: "steel", zMove: "Corkscrew Crash" },
+  { name: "Fairium Z", type: "fairy", zMove: "Twinkle Tackle" },
+];
+
 export interface PokemonBuild {
   level: 50 | 100;
   nature: string;
   ability: string;
   ivs: StatSpread;
   evs: StatSpread;
+  teraType?: string;
+  zCrystal?: string;
+  dynamax?: boolean;
 }
 
 export interface PartyMember extends PokemonDetail {
@@ -103,6 +155,9 @@ export function createDefaultBuild(defaultAbility = ""): PokemonBuild {
     ability: defaultAbility,
     ivs: createMaxIvSpread(),
     evs: createZeroSpread(),
+    teraType: "",
+    zCrystal: "",
+    dynamax: false,
   };
 }
 
@@ -161,7 +216,7 @@ export function calculateFinalStats(pokemon: PokemonDetail, build: PokemonBuild)
   for (const s of pokemon.stats) {
     const key = s.name as StatKey;
     if (STAT_KEYS.includes(key)) {
-      out[key] = calculateSingleStat(
+      let value = calculateSingleStat(
         s.value,
         build.ivs[key] ?? MAX_IV,
         build.evs[key] ?? 0,
@@ -169,6 +224,11 @@ export function calculateFinalStats(pokemon: PokemonDetail, build: PokemonBuild)
         key,
         build.nature
       );
+      // Gen 8 Dynamax (Max Level 10) doubles HP (Shedinja stays 1 HP)
+      if (key === "hp" && build.dynamax && s.value !== 1) {
+        value *= 2;
+      }
+      out[key] = value;
     }
   }
   return out;
@@ -229,6 +289,9 @@ export const COMPETITIVE_PRESETS: CompetitivePreset[] = [
       nature: "Hardy",
       ivs: createMaxIvSpread(),
       evs: createZeroSpread(),
+      teraType: "",
+      zCrystal: "",
+      dynamax: false,
     }),
   },
 ];
@@ -247,7 +310,10 @@ export function summarizeEvs(evs: StatSpread): string {
 }
 
 export function formatShowdownSet(pokemon: PokemonDetail, build: PokemonBuild): string {
-  const lines: string[] = [titleCase(pokemon.name)];
+  const header = build.zCrystal
+    ? `${titleCase(pokemon.name)} @ ${build.zCrystal}`
+    : titleCase(pokemon.name);
+  const lines: string[] = [header];
 
   const ability = build.ability || pokemon.abilities[0];
   if (ability) {
@@ -255,6 +321,10 @@ export function formatShowdownSet(pokemon: PokemonDetail, build: PokemonBuild): 
   }
 
   lines.push(`Level: ${build.level}`);
+
+  if (build.teraType) {
+    lines.push(`Tera Type: ${titleCase(build.teraType)}`);
+  }
 
   const evParts = STAT_KEYS.filter((k) => build.evs[k] > 0).map(
     (k) => `${build.evs[k]} ${SHOWDOWN_STAT_ABBR[k]}`

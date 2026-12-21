@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_TOTAL_EV,
+  calculateFinalStats,
   calculateSingleStat,
   clampEvChange,
   clampIv,
@@ -80,5 +81,24 @@ describe("competitive stat engine", () => {
     expect(output).toContain("EVs: 4 HP / 252 Atk / 252 Spe");
     expect(output).toContain("Jolly Nature");
     expect(output).toContain("IVs: 0 SpA");
+  });
+
+  it("doubles HP under Dynamax and includes Tera Type & Z-Crystal in Showdown export", () => {
+    const build = {
+      ...createDefaultBuild("rough skin"),
+      level: 50 as const,
+      nature: "Jolly",
+      evs: { hp: 4, attack: 252, defense: 0, "special-attack": 0, "special-defense": 0, speed: 252 },
+      teraType: "ground",
+      zCrystal: "Dragonium Z",
+      dynamax: true,
+    };
+
+    const stats = calculateFinalStats(MOCK_GARCHOMP, build);
+    expect(stats.hp).toBe(368); // 184 * 2 under Dynamax
+
+    const output = formatShowdownSet(MOCK_GARCHOMP, build);
+    expect(output).toContain("Garchomp @ Dragonium Z");
+    expect(output).toContain("Tera Type: Ground");
   });
 });
