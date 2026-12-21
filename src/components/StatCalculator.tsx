@@ -61,7 +61,7 @@ export function StatCalculator({
               key={lvl}
               type="button"
               onClick={() => onChange({ ...build, level: lvl })}
-              className={`rounded-lg px-2.5 py-1 transition-colors ${
+              className={`min-h-9 rounded-lg px-3 py-1.5 transition-colors ${
                 build.level === lvl
                   ? "bg-slate-900 text-white"
                   : "text-slate-600 hover:text-slate-900"
@@ -124,7 +124,7 @@ export function StatCalculator({
             key={preset.id}
             type="button"
             onClick={() => onChange(preset.apply(build))}
-            className="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+            className="min-h-9 shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50"
           >
             {preset.label}
           </button>
@@ -233,7 +233,7 @@ export function StatCalculator({
       <button
         type="button"
         onClick={handleCopyShowdown}
-        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+        className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
       >
         {copied ? (
           <>

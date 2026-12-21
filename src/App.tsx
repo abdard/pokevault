@@ -43,8 +43,8 @@ import {
 import { StatCalculator } from "./components/StatCalculator";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
-const INITIAL_VISIBLE = 48;
-const SCROLL_STEP = 48;
+const INITIAL_VISIBLE = 24;
+const SCROLL_STEP = 24;
 
 const FILTER_TYPES = [
   "all",
@@ -84,6 +84,7 @@ export default function App() {
   const [allPokemon, setAllPokemon] = useState<PokemonSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const [selectedGenId, setSelectedGenId] = useState<number>(0);
   const [query, setQuery] = useState("");
@@ -125,6 +126,8 @@ export default function App() {
   // Load all 1,025 Pokémon index in 1 lightweight request
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
         const index = await fetchAllPokemonIndex();
@@ -138,7 +141,18 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadTick]);
+
+  // Lock background page scroll whenever a modal is open
+  useEffect(() => {
+    const anyModalOpen = Boolean(activePokemon || showPartyModal || showCompareModal);
+    if (!anyModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [activePokemon, showPartyModal, showCompareModal]);
 
   // Load type membership when element filter changes
   useEffect(() => {
@@ -588,16 +602,33 @@ export default function App() {
         </section>
 
         {error && (
-          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
-            {error}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={() => setReloadTick((t) => t + 1)}
+              className="inline-flex min-h-8 items-center gap-1 rounded-lg bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Coba Lagi
+            </button>
           </div>
         )}
 
         {/* Progressive National Dex Grid */}
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-500">
-            <Loader2 className="h-5 w-5 animate-spin text-red-600" />
-            Memuat 1.025 Pokémon dari PokéAPI...
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5" aria-busy="true">
+            {Array.from({ length: 10 }).map((_, idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5 animate-pulse"
+              >
+                <div className="h-3 w-12 rounded bg-slate-200" />
+                <div className="h-24 rounded-xl bg-slate-100" />
+                <div className="h-4 w-24 rounded bg-slate-200" />
+                <div className="h-7 rounded-lg bg-slate-100" />
+              </div>
+            ))}
           </div>
         ) : filteredList.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
@@ -641,6 +672,8 @@ export default function App() {
                         <img
                           src={poke.artwork}
                           alt={poke.name}
+                          width={80}
+                          height={80}
                           loading="lazy"
                           decoding="async"
                           className="h-20 w-20 object-contain transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-105"
@@ -742,7 +775,7 @@ export default function App() {
                     type="button"
                     disabled={activePokemon.id <= 1}
                     onClick={() => openDetail(activePokemon.id - 1)}
-                    className="rounded-lg bg-white/60 p-1.5 text-slate-800 hover:bg-white disabled:opacity-30"
+                    className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white disabled:opacity-30"
                     aria-label="Pokémon sebelumnya"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -751,7 +784,7 @@ export default function App() {
                     type="button"
                     disabled={activePokemon.id >= 1025}
                     onClick={() => openDetail(activePokemon.id + 1)}
-                    className="rounded-lg bg-white/60 p-1.5 text-slate-800 hover:bg-white disabled:opacity-30"
+                    className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white disabled:opacity-30"
                     aria-label="Pokémon berikutnya"
                   >
                     <ChevronRight className="h-4 w-4" />
@@ -759,7 +792,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActivePokemon(null)}
-                    className="rounded-lg bg-white/60 p-1.5 text-slate-800 hover:bg-white"
+                    className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white"
                     aria-label="Tutup modal"
                   >
                     <X className="h-5 w-5" />
@@ -772,7 +805,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={speakDexEntry}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
                       isSpeaking
                         ? "bg-sky-600 text-white"
                         : "bg-white/85 text-slate-900 hover:bg-white"
@@ -786,7 +819,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => playCry(activePokemon.cryUrl)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white/85 px-2.5 py-1 text-[11px] font-semibold text-slate-800 hover:bg-white"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/85 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white"
                       title="Putar suara Cry Pokémon"
                     >
                       <Volume2 className="h-3.5 w-3.5 text-red-600" />
@@ -796,13 +829,13 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setShowShiny((v) => !v)}
-                    className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
                       showShiny
                         ? "bg-amber-400 text-slate-950"
                         : "bg-white/85 text-slate-700 hover:bg-white"
                     }`}
                   >
-                    <Sparkles className="h-3 w-3" />
+                    <Sparkles className="h-3.5 w-3.5" />
                     {showShiny ? "Shiny ON" : "Shiny"}
                   </button>
                 </div>
@@ -887,7 +920,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setModalTab("base")}
-                className={`rounded-lg py-1.5 transition-colors ${
+                className={`min-h-9 rounded-lg py-1.5 transition-colors ${
                   modalTab === "base"
                     ? "bg-white text-slate-900 shadow-xs"
                     : "text-slate-500 hover:text-slate-900"
@@ -898,7 +931,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setModalTab("build")}
-                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 transition-colors ${
+                className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-lg py-1.5 transition-colors ${
                   modalTab === "build"
                     ? "bg-white text-slate-900 shadow-xs"
                     : "text-slate-500 hover:text-slate-900"
@@ -959,7 +992,7 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => openDetail(stage.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                          className={`inline-flex min-h-9 items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                             isCurrent
                               ? "border-slate-900 bg-slate-900 text-white"
                               : "border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400"
