@@ -4,6 +4,12 @@ export interface PokemonStat {
   value: number;
 }
 
+export interface EvolutionStage {
+  id: number;
+  name: string;
+  artwork: string;
+}
+
 export interface PokemonDetail {
   id: number;
   name: string;
@@ -48,6 +54,7 @@ export const TYPE_COLORS: Record<string, string> = {
 };
 
 const detailCache = new Map<string, PokemonDetail>();
+const evolutionCache = new Map<number, EvolutionStage[]>();
 
 interface RawPokeApiResponse {
   id: number;
@@ -123,4 +130,53 @@ export async function fetchPokemonBatch(offset: number, limit: number): Promise<
     listJson.results.map((item) => fetchPokemonDetail(item.name))
   );
   return details.sort((a, b) => a.id - b.id);
+}
+
+interface EvolutionNode {
+  species: { name: string; url: string };
+  evolves_to: EvolutionNode[];
+}
+
+function extractIdFromUrl(url: string): number {
+  const match = url.match(/\/(\d+)\/?$/);
+  return match ? Number(match[1]) : 0;
+}
+
+function flattenEvolutionTree(node: EvolutionNode, acc: EvolutionStage[] = []): EvolutionStage[] {
+  const id = extractIdFromUrl(node.species.url);
+  if (id > 0 && !acc.some((s) => s.id === id)) {
+    acc.push({
+      id,
+      name: node.species.name,
+      artwork: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`,
+    });
+  }
+  for (const child of node.evolves_to) {
+    flattenEvolutionTree(child, acc);
+  }
+  return acc;
+}
+
+export async function fetchEvolutionChain(pokemonId: number): Promise<EvolutionStage[]> {
+  const cached = evolutionCache.get(pokemonId);
+  if (cached) return cached;
+
+  const speciesRes = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${pokemonId}`);
+  if (!speciesRes.ok) return [];
+  const speciesJson = (await speciesRes.json()) as {
+    evolution_chain?: { url?: string };
+  };
+  const chainUrl = speciesJson.evolution_chain?.url;
+  if (!chainUrl) return [];
+
+  const chainRes = await fetch(chainUrl);
+  if (!chainRes.ok) return [];
+  const chainJson = (await chainRes.json()) as { chain?: EvolutionNode };
+  if (!chainJson.chain) return [];
+
+  const stages = flattenEvolutionTree(chainJson.chain);
+  for (const s of stages) {
+    evolutionCache.set(s.id, stages);
+  }
+  return stages;
 }

@@ -9,13 +9,19 @@ import {
   X,
   Check,
   Loader2,
+  ChevronRight,
+  ShieldAlert,
+  ShieldCheck,
 } from "lucide-react";
 import {
   fetchPokemonBatch,
   fetchPokemonDetail,
+  fetchEvolutionChain,
   TYPE_COLORS,
   type PokemonDetail,
+  type EvolutionStage,
 } from "./lib/pokeapi";
+import { analyzePartyBalance } from "./lib/type-chart";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
 const PAGE_SIZE = 24;
@@ -52,6 +58,8 @@ export default function App() {
 
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
   const [showShiny, setShowShiny] = useState(false);
+  const [evolutions, setEvolutions] = useState<EvolutionStage[]>([]);
+  const [loadingEvo, setLoadingEvo] = useState(false);
 
   const [party, setParty] = useState<PokemonDetail[]>(() => {
     try {
@@ -90,6 +98,44 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [party]);
+
+  useEffect(() => {
+    if (!activePokemon) {
+      setEvolutions([]);
+      return;
+    }
+    let mounted = true;
+    setLoadingEvo(true);
+    fetchEvolutionChain(activePokemon.id)
+      .then((chain) => {
+        if (mounted) setEvolutions(chain);
+      })
+      .catch(() => {
+        if (mounted) setEvolutions([]);
+      })
+      .finally(() => {
+        if (mounted) setLoadingEvo(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [activePokemon]);
+
+  async function jumpToPokemon(id: number) {
+    const existing = pokemonList.find((p) => p.id === id);
+    if (existing) {
+      setActivePokemon(existing);
+      setShowShiny(false);
+      return;
+    }
+    try {
+      const detail = await fetchPokemonDetail(id);
+      setActivePokemon(detail);
+      setShowShiny(false);
+    } catch {
+      // Ignore unreachable species
+    }
+  }
 
   async function handleLoadMore() {
     setLoadingMore(true);
@@ -168,6 +214,7 @@ export default function App() {
   }
 
   const partyTotalBst = party.reduce((s, p) => s + p.totalStats, 0);
+  const partyBalance = useMemo(() => analyzePartyBalance(party), [party]);
 
   return (
     <div className="min-h-screen bg-[#F6F7F9] text-[#111827]">
@@ -455,6 +502,45 @@ export default function App() {
               <strong className="text-slate-700">Abilities:</strong>{" "}
               <span className="capitalize">{activePokemon.abilities.join(", ")}</span>
             </p>
+
+            {/* Evolution Chain Viewer */}
+            <div className="border-t border-slate-100 pt-4">
+              <p className="text-xs font-bold text-slate-700">Alur Evolusi</p>
+              {loadingEvo ? (
+                <p className="mt-2 text-xs text-slate-400">Memuat alur evolusi...</p>
+              ) : evolutions.length <= 1 ? (
+                <p className="mt-1.5 text-xs text-slate-400">Tidak memiliki evolusi lanjutan.</p>
+              ) : (
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {evolutions.map((stage, idx) => {
+                    const isCurrent = stage.id === activePokemon.id;
+                    return (
+                      <div key={stage.id} className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => jumpToPokemon(stage.id)}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                            isCurrent
+                              ? "border-slate-900 bg-slate-900 text-white"
+                              : "border-slate-200 bg-slate-50 text-slate-800 hover:border-slate-400"
+                          }`}
+                        >
+                          <img
+                            src={stage.artwork}
+                            alt={stage.name}
+                            className="h-6 w-6 object-contain"
+                          />
+                          <span>{capitalize(stage.name)}</span>
+                        </button>
+                        {idx < evolutions.length - 1 && (
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -486,25 +572,80 @@ export default function App() {
                 Belum ada Pokémon di Party. Klik tombol <strong>+ Party</strong> pada kartu Pokémon untuk menyusun timmu!
               </p>
             ) : (
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {party.map((p) => (
-                  <div
-                    key={p.id}
-                    className="relative flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3 text-center"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => toggleParty(p)}
-                      className="absolute top-2 right-2 text-slate-400 hover:text-red-600"
-                      aria-label={`Hapus ${p.name}`}
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  {party.map((p) => (
+                    <div
+                      key={p.id}
+                      className="relative flex flex-col items-center rounded-xl border border-slate-200 bg-slate-50 p-3 text-center"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                    <img src={p.artwork} alt={p.name} className="h-16 w-16 object-contain" />
-                    <p className="mt-1 text-xs font-bold text-slate-900">{capitalize(p.name)}</p>
-                    <p className="text-[10px] text-slate-500 tabular-stat">BST {p.totalStats}</p>
+                      <button
+                        type="button"
+                        onClick={() => toggleParty(p)}
+                        className="absolute top-2 right-2 text-slate-400 hover:text-red-600"
+                        aria-label={`Hapus ${p.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                      <img src={p.artwork} alt={p.name} className="h-16 w-16 object-contain" />
+                      <p className="mt-1 text-xs font-bold text-slate-900">{capitalize(p.name)}</p>
+                      <p className="text-[10px] text-slate-500 tabular-stat">BST {p.totalStats}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Team Weakness & Coverage Analyzer */}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                      Kelemahan Elemen Tim
+                    </p>
+                    {partyBalance.weaknesses.length === 0 ? (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Belum ada kelemahan ganda yang menonjol.
+                      </p>
+                    ) : (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {partyBalance.weaknesses.map((w) => (
+                          <span
+                            key={w.type}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                              TYPE_COLORS[w.type] ?? "bg-white text-slate-700 border-slate-200"
+                            }`}
+                          >
+                            {w.type} · {w.weakCount} rentan
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                ))}
+
+                  <div className="border-t border-slate-200 pt-3">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Pertahanan Terkuat Tim
+                    </p>
+                    {partyBalance.resistances.length === 0 ? (
+                      <p className="mt-1 text-xs text-slate-500">
+                        Tambahkan anggota tim untuk melihat coverage pertahanan.
+                      </p>
+                    ) : (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {partyBalance.resistances.map((r) => (
+                          <span
+                            key={r.type}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                              TYPE_COLORS[r.type] ?? "bg-white text-slate-700 border-slate-200"
+                            }`}
+                          >
+                            {r.type} · {r.resistCount} tahan
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>
