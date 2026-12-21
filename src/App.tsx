@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Swords,
@@ -10,8 +10,12 @@ import {
   Check,
   Loader2,
   ChevronRight,
+  ChevronLeft,
   ShieldAlert,
   ShieldCheck,
+  Volume2,
+  ArrowUp,
+  RotateCcw,
 } from "lucide-react";
 import {
   GENERATIONS,
@@ -27,6 +31,9 @@ import {
 import { analyzePartyBalance } from "./lib/type-chart";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
+const INITIAL_VISIBLE = 48;
+const SCROLL_STEP = 48;
+
 const FILTER_TYPES = [
   "all",
   "fire",
@@ -59,17 +66,23 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [selectedGenId, setSelectedGenId] = useState<number>(0); // 0 = All 1,025 Pokémon
+  const [selectedGenId, setSelectedGenId] = useState<number>(0);
   const [query, setQuery] = useState("");
   const [selectedType, setSelectedType] = useState("all");
   const [typeMemberIds, setTypeMemberIds] = useState<Set<number> | null>(null);
   const [loadingType, setLoadingType] = useState(false);
+
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
 
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [showShiny, setShowShiny] = useState(false);
   const [evolutions, setEvolutions] = useState<EvolutionStage[]>([]);
   const [loadingEvo, setLoadingEvo] = useState(false);
+
+  const [toast, setToast] = useState<string | null>(null);
 
   const [party, setParty] = useState<PokemonDetail[]>(() => {
     try {
@@ -84,7 +97,7 @@ export default function App() {
   const [compareSlots, setCompareSlots] = useState<PokemonDetail[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
 
-  // Load all 1,025 Pokémon immediately on landing page (1 lightweight request)
+  // Load all 1,025 Pokémon index in 1 lightweight request
   useEffect(() => {
     let active = true;
     (async () => {
@@ -102,7 +115,7 @@ export default function App() {
     };
   }, []);
 
-  // Load type membership when user clicks an element filter
+  // Load type membership when element filter changes
   useEffect(() => {
     if (selectedType === "all") {
       setTypeMemberIds(null);
@@ -122,6 +135,7 @@ export default function App() {
     };
   }, [selectedType]);
 
+  // Persist party
   useEffect(() => {
     try {
       localStorage.setItem(PARTY_STORAGE_KEY, JSON.stringify(party));
@@ -130,6 +144,7 @@ export default function App() {
     }
   }, [party]);
 
+  // Load evolution chain when detail modal opens
   useEffect(() => {
     if (!activePokemon) {
       setEvolutions([]);
@@ -152,6 +167,35 @@ export default function App() {
     };
   }, [activePokemon]);
 
+  // Close active modal on Escape key
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setActivePokemon(null);
+        setShowPartyModal(false);
+        setShowCompareModal(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  // Toast auto-dismiss
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 2600);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Track scroll for Back to Top button
+  useEffect(() => {
+    function onScroll() {
+      setShowBackToTop(window.scrollY > 600);
+    }
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
   const currentGen = GENERATIONS.find((g) => g.id === selectedGenId) ?? GENERATIONS[0];
 
   const filteredList = useMemo(() => {
@@ -163,6 +207,34 @@ export default function App() {
       return true;
     });
   }, [allPokemon, currentGen, typeMemberIds, query]);
+
+  // Reset visible window when filters change
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE);
+  }, [selectedGenId, selectedType, query]);
+
+  // Automatic infinite scroll — keeps DOM lean (~1,200 nodes) while revealing all 1,025 seamlessly
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el || visibleCount >= filteredList.length) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setVisibleCount((prev) => Math.min(prev + SCROLL_STEP, filteredList.length));
+        }
+      },
+      { rootMargin: "400px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visibleCount, filteredList.length]);
+
+  const displayedList = useMemo(
+    () => filteredList.slice(0, visibleCount),
+    [filteredList, visibleCount]
+  );
+
+  const hasActiveFilter = selectedGenId !== 0 || selectedType !== "all" || query.trim() !== "";
 
   async function openDetail(id: number) {
     setLoadingDetailId(id);
@@ -179,17 +251,23 @@ export default function App() {
   }
 
   async function togglePartyById(id: number) {
-    if (party.some((p) => p.id === id)) {
+    const existing = party.find((p) => p.id === id);
+    if (existing) {
       setParty((prev) => prev.filter((p) => p.id !== id));
+      setToast(`${capitalize(existing.name)} dihapus dari Party.`);
       return;
     }
-    if (party.length >= 6) return;
+    if (party.length >= 6) {
+      setToast("Party sudah penuh (6/6). Hapus 1 Pokémon dulu.");
+      return;
+    }
     setLoadingDetailId(id);
     try {
       const detail = await fetchPokemonDetail(id);
       setParty((prev) =>
         prev.some((p) => p.id === detail.id) || prev.length >= 6 ? prev : [...prev, detail]
       );
+      setToast(`${capitalize(detail.name)} masuk ke Party (${party.length + 1}/6).`);
     } finally {
       setLoadingDetailId(null);
     }
@@ -197,7 +275,7 @@ export default function App() {
 
   async function addToCompareById(id: number) {
     if (compareSlots.some((p) => p.id === id)) {
-      if (compareSlots.length === 2) setShowCompareModal(true);
+      setShowCompareModal(true);
       return;
     }
     setLoadingDetailId(id);
@@ -206,12 +284,25 @@ export default function App() {
       setCompareSlots((prev) => {
         if (prev.some((p) => p.id === detail.id)) return prev;
         const next = prev.length >= 2 ? [prev[1], detail] : [...prev, detail];
-        if (next.length === 2) setShowCompareModal(true);
+        if (next.length === 2) {
+          setShowCompareModal(true);
+        } else {
+          setToast(`${capitalize(detail.name)} dipilih. Pilih 1 Pokémon lagi untuk diadu.`);
+        }
         return next;
       });
     } finally {
       setLoadingDetailId(null);
     }
+  }
+
+  function playCry(url: string | null) {
+    if (!url) return;
+    const audio = new Audio(url);
+    audio.volume = 0.45;
+    audio.play().catch(() => {
+      setToast("Browser memblokir audio otomatis.");
+    });
   }
 
   const partyTotalBst = party.reduce((s, p) => s + p.totalStats, 0);
@@ -221,111 +312,154 @@ export default function App() {
     <div className="min-h-screen bg-[#F6F7F9] text-[#111827]">
       {/* Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4 sm:h-16 sm:px-6">
+          <button
+            type="button"
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            className="flex items-center gap-2 focus:outline-none"
+          >
             <img src="/favicon.svg" alt="" className="h-7 w-7" />
-            <span className="text-lg font-extrabold tracking-tight text-slate-900">
+            <span className="text-base font-extrabold tracking-tight text-slate-900 sm:text-lg">
               PokéVault
             </span>
-          </div>
+          </button>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowCompareModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 sm:px-3"
             >
               <Swords className="h-3.5 w-3.5 text-red-600" />
-              Compare ({compareSlots.length}/2)
+              <span className="hidden sm:inline">Compare</span> ({compareSlots.length}/2)
             </button>
             <button
               type="button"
               onClick={() => setShowPartyModal(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 sm:px-3.5"
             >
               <Users className="h-3.5 w-3.5" />
-              My Party ({party.length}/6)
+              Party ({party.length}/6)
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6 space-y-6">
-        {/* Generation, Search & Element Filter Panel */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+      {/* Toast Notification */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+          {toast}
+        </div>
+      )}
+
+      {/* Back to Top Button */}
+      {showBackToTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          className="fixed right-4 bottom-5 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 shadow-md hover:bg-slate-50"
+          aria-label="Kembali ke atas"
+        >
+          <ArrowUp className="h-4 w-4" />
+        </button>
+      )}
+
+      <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-7 space-y-5">
+        {/* Compact Multi-Device Filter Panel (Single-Row Horizontal Scroll on Mobile!) */}
+        <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
-                National Pokédex ({filteredList.length} Pokémon)
+            <div className="flex items-baseline justify-between gap-2">
+              <h1 className="text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
+                National Pokédex
               </h1>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Semua 1.025 Pokémon (Gen 1–Gen 9) langsung tampil — filter berdasarkan generasi, elemen, atau cari cepat.
-              </p>
+              <span className="text-xs font-semibold text-slate-500 tabular-stat">
+                {filteredList.length} Pokémon
+              </span>
             </div>
 
-            <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Filter nama atau nomor..."
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          {/* Generation Switcher */}
-          <div>
-            <p className="mb-2 text-[11px] font-semibold text-slate-500">Generasi &amp; Region</p>
-            <div className="flex flex-wrap gap-1.5">
-              {GENERATIONS.map((gen) => {
-                const active = gen.id === selectedGenId;
-                return (
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 sm:w-72">
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Cari nama atau nomor (mis. pikachu, 150)..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-8 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+                />
+                {query && (
                   <button
-                    key={gen.id}
                     type="button"
-                    onClick={() => setSelectedGenId(gen.id)}
-                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                      active
-                        ? "border-red-600 bg-red-600 text-white"
-                        : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400"
-                    }`}
+                    onClick={() => setQuery("")}
+                    className="absolute top-2 right-2.5 text-slate-400 hover:text-slate-700"
+                    aria-label="Hapus pencarian"
                   >
-                    {gen.label}
-                    {gen.id !== 0 && (
-                      <span className={`ml-1 font-normal ${active ? "text-white/85" : "text-slate-400"}`}>
-                        · {gen.region}
-                      </span>
-                    )}
+                    <X className="h-4 w-4" />
                   </button>
-                );
-              })}
+                )}
+              </div>
+
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedGenId(0);
+                    setSelectedType("all");
+                    setQuery("");
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                  title="Reset semua filter"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Reset</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Element Filter */}
-          <div>
-            <div className="mb-2 flex items-center gap-2">
-              <p className="text-[11px] font-semibold text-slate-500">Filter Elemen</p>
-              {loadingType && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {FILTER_TYPES.map((t) => (
+          {/* Generation Strip — Horizontal swipe on mobile, clean wrap on desktop */}
+          <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+            {GENERATIONS.map((gen) => {
+              const active = gen.id === selectedGenId;
+              return (
                 <button
-                  key={t}
+                  key={gen.id}
                   type="button"
-                  onClick={() => setSelectedType(t)}
-                  className={`rounded-lg px-3 py-1 text-xs font-semibold capitalize transition-colors ${
-                    selectedType === t
-                      ? "bg-slate-900 text-white"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  onClick={() => setSelectedGenId(gen.id)}
+                  className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? "border-red-600 bg-red-600 text-white"
+                      : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400"
                   }`}
                 >
-                  {t}
+                  {gen.label}
+                  {gen.id !== 0 && (
+                    <span className={`ml-1 font-normal ${active ? "text-white/85" : "text-slate-400"}`}>
+                      · {gen.region}
+                    </span>
+                  )}
                 </button>
-              ))}
-            </div>
+              );
+            })}
+          </div>
+
+          {/* Element Filter Strip — Horizontal swipe on mobile, clean wrap on desktop */}
+          <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+            {FILTER_TYPES.map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setSelectedType(t)}
+                className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition-colors ${
+                  selectedType === t
+                    ? "bg-slate-900 text-white"
+                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                }`}
+              >
+                {t}
+              </button>
+            ))}
+            {loadingType && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-400" />}
           </div>
         </section>
 
@@ -335,7 +469,7 @@ export default function App() {
           </div>
         )}
 
-        {/* Full Pokémon Grid */}
+        {/* Progressive National Dex Grid */}
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-500">
             <Loader2 className="h-5 w-5 animate-spin text-red-600" />
@@ -346,80 +480,97 @@ export default function App() {
             Tidak ada Pokémon yang cocok dengan kombinasi filter saat ini.
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {filteredList.map((poke) => {
-              const inParty = party.some((p) => p.id === poke.id);
-              const inCompare = compareSlots.some((p) => p.id === poke.id);
-              const isBusy = loadingDetailId === poke.id;
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {displayedList.map((poke) => {
+                const inParty = party.some((p) => p.id === poke.id);
+                const inCompare = compareSlots.some((p) => p.id === poke.id);
+                const isBusy = loadingDetailId === poke.id;
 
-              return (
-                <article
-                  key={poke.id}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:border-slate-400"
-                >
-                  <button
-                    type="button"
-                    onClick={() => openDetail(poke.id)}
-                    className="text-left"
+                return (
+                  <article
+                    key={poke.id}
+                    className="poke-card group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:border-slate-400"
                   >
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-stat">
-                      <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
-                      {isBusy && <Loader2 className="h-3 w-3 animate-spin text-red-600" />}
-                    </div>
-
-                    <div className="my-2.5 flex h-24 items-center justify-center rounded-xl bg-slate-50 p-2">
-                      <img
-                        src={poke.artwork}
-                        alt={poke.name}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-20 w-20 object-contain transition-transform group-hover:scale-105"
-                      />
-                    </div>
-
-                    <h2 className="truncate text-sm font-bold text-slate-900">
-                      {capitalize(poke.name)}
-                    </h2>
-                  </button>
-
-                  <div className="mt-3 flex gap-1.5 border-t border-slate-100 pt-2.5">
                     <button
                       type="button"
-                      onClick={() => togglePartyById(poke.id)}
-                      disabled={!inParty && party.length >= 6}
-                      className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
-                        inParty
-                          ? "bg-emerald-600 text-white"
-                          : "bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-40"
-                      }`}
+                      onClick={() => openDetail(poke.id)}
+                      className="text-left focus:outline-none"
                     >
-                      {inParty ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                      {inParty ? "Party" : "Party"}
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-stat">
+                        <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
+                        {isBusy && <Loader2 className="h-3 w-3 animate-spin text-red-600" />}
+                      </div>
+
+                      <div className="my-2 flex h-24 items-center justify-center rounded-xl bg-slate-50 p-2">
+                        <img
+                          src={poke.artwork}
+                          alt={poke.name}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-20 w-20 object-contain transition-transform group-hover:scale-105"
+                        />
+                      </div>
+
+                      <h2 className="truncate text-sm font-bold text-slate-900">
+                        {capitalize(poke.name)}
+                      </h2>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => addToCompareById(poke.id)}
-                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
-                        inCompare
-                          ? "bg-red-600 text-white"
-                          : "border border-slate-200 text-slate-600 hover:bg-slate-50"
-                      }`}
-                      title="Bandingkan statistik"
-                    >
-                      <Swords className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+
+                    <div className="mt-3 flex gap-1.5 border-t border-slate-100 pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => togglePartyById(poke.id)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                          inParty
+                            ? "bg-emerald-600 text-white"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {inParty ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                        Party
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addToCompareById(poke.id)}
+                        className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                          inCompare
+                            ? "bg-red-600 text-white"
+                            : "border border-slate-200 text-slate-600 hover:bg-slate-50"
+                        }`}
+                        title="Bandingkan statistik"
+                        aria-label={`Bandingkan ${poke.name}`}
+                      >
+                        <Swords className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Automatic Infinite Scroll Sentinel */}
+            {visibleCount < filteredList.length && (
+              <div ref={sentinelRef} className="flex justify-center py-6 text-xs text-slate-400">
+                Menampilkan {displayedList.length} dari {filteredList.length} Pokémon...
+              </div>
+            )}
+          </>
         )}
       </main>
 
-      {/* Detail Modal */}
+      {/* Detail Modal (Backdrop & Esc to close + Cry Audio + Prev/Next + Party/Compare) */}
       {activePokemon && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
-          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-5">
+        <div
+          onClick={() => setActivePokemon(null)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 sm:rounded-2xl"
+          >
             <div className="flex items-start justify-between">
               <div>
                 <span className="font-mono text-xs font-bold text-slate-400">
@@ -429,28 +580,64 @@ export default function App() {
                   {capitalize(activePokemon.name)}
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setActivePokemon(null)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X className="h-5 w-5" />
-              </button>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={activePokemon.id <= 1}
+                  onClick={() => openDetail(activePokemon.id - 1)}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                  aria-label="Pokémon sebelumnya"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={activePokemon.id >= 1025}
+                  onClick={() => openDetail(activePokemon.id + 1)}
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30"
+                  aria-label="Pokémon berikutnya"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActivePokemon(null)}
+                  className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                  aria-label="Tutup modal"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
 
             <div className="relative flex flex-col items-center rounded-2xl bg-slate-50 p-5">
-              <button
-                type="button"
-                onClick={() => setShowShiny((v) => !v)}
-                className={`absolute top-3 right-3 inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
-                  showShiny
-                    ? "bg-amber-400 text-slate-950"
-                    : "border border-slate-200 bg-white text-slate-600"
-                }`}
-              >
-                <Sparkles className="h-3 w-3" />
-                {showShiny ? "Shiny ON" : "Shiny"}
-              </button>
+              <div className="absolute top-3 right-3 flex gap-1.5">
+                {activePokemon.cryUrl && (
+                  <button
+                    type="button"
+                    onClick={() => playCry(activePokemon.cryUrl)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+                    title="Putar suara Cry Pokémon"
+                  >
+                    <Volume2 className="h-3.5 w-3.5 text-red-600" />
+                    Cry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowShiny((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                    showShiny
+                      ? "bg-amber-400 text-slate-950"
+                      : "border border-slate-200 bg-white text-slate-600"
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {showShiny ? "Shiny ON" : "Shiny"}
+                </button>
+              </div>
+
               <img
                 src={showShiny ? activePokemon.shinyArtwork : activePokemon.artwork}
                 alt={activePokemon.name}
@@ -470,6 +657,37 @@ export default function App() {
               </div>
             </div>
 
+            {/* Quick In-Modal Actions */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => togglePartyById(activePokemon.id)}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors ${
+                  party.some((p) => p.id === activePokemon.id)
+                    ? "bg-emerald-600 text-white"
+                    : "bg-slate-900 text-white hover:bg-slate-800"
+                }`}
+              >
+                {party.some((p) => p.id === activePokemon.id) ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" /> Ada di Party
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5" /> Masuk Party
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => addToCompareById(activePokemon.id)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <Swords className="h-3.5 w-3.5 text-red-600" />
+                Adu Statistik
+              </button>
+            </div>
+
             <div className="grid grid-cols-3 gap-2 text-center text-xs tabular-stat">
               <div className="rounded-xl bg-slate-50 p-2.5">
                 <p className="text-slate-400">Tinggi</p>
@@ -487,9 +705,12 @@ export default function App() {
 
             <div className="space-y-2">
               {activePokemon.stats.map((s) => (
-                <div key={s.name} className="grid grid-cols-[64px_36px_1fr] items-center gap-2 text-xs tabular-stat">
+                <div
+                  key={s.name}
+                  className="grid grid-cols-[64px_36px_1fr] items-center gap-2 text-xs tabular-stat"
+                >
                   <span className="font-medium text-slate-500">{s.label}</span>
-                  <span className="font-bold text-slate-900 text-right">{s.value}</span>
+                  <span className="text-right font-bold text-slate-900">{s.value}</span>
                   <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                     <div
                       className="h-full rounded-full bg-slate-900"
@@ -547,10 +768,18 @@ export default function App() {
         </div>
       )}
 
-      {/* My Party Modal (6 Slots + Weakness Analyzer) */}
+      {/* My Party Modal */}
       {showPartyModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+        <div
+          onClick={() => setShowPartyModal(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 sm:rounded-2xl"
+          >
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900">
@@ -596,7 +825,6 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Team Weakness & Coverage Analyzer */}
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
                   <div>
                     <p className="inline-flex items-center gap-1.5 text-xs font-bold text-red-700">
@@ -656,8 +884,16 @@ export default function App() {
 
       {/* Stat Compare Modal */}
       {showCompareModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-5">
+        <div
+          onClick={() => setShowCompareModal(false)}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 backdrop-blur-[2px] sm:items-center sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-t-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-5 sm:rounded-2xl"
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-slate-900">Adu Base Stats</h2>
               <button
@@ -694,24 +930,37 @@ export default function App() {
                     const a = s.value;
                     const b = compareSlots[1].stats[idx]?.value ?? 0;
                     return (
-                      <div key={s.name} className="grid grid-cols-[44px_1fr_70px_1fr_44px] items-center gap-2 text-xs tabular-stat">
-                        <span className={`font-bold text-right ${a >= b ? "text-emerald-700" : "text-slate-400"}`}>
+                      <div
+                        key={s.name}
+                        className="grid grid-cols-[44px_1fr_70px_1fr_44px] items-center gap-2 text-xs tabular-stat"
+                      >
+                        <span
+                          className={`text-right font-bold ${
+                            a >= b ? "text-emerald-700" : "text-slate-400"
+                          }`}
+                        >
                           {a}
                         </span>
-                        <div className="flex justify-end h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="flex h-2 justify-end overflow-hidden rounded-full bg-slate-100">
                           <div
-                            className={`h-full rounded-full ${a >= b ? "bg-emerald-600" : "bg-slate-400"}`}
+                            className={`h-full rounded-full ${
+                              a >= b ? "bg-emerald-600" : "bg-slate-400"
+                            }`}
                             style={{ width: `${Math.min(100, (a / 180) * 100)}%` }}
                           />
                         </div>
                         <span className="text-center font-semibold text-slate-500">{s.label}</span>
-                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-2 overflow-hidden rounded-full bg-slate-100">
                           <div
-                            className={`h-full rounded-full ${b >= a ? "bg-emerald-600" : "bg-slate-400"}`}
+                            className={`h-full rounded-full ${
+                              b >= a ? "bg-emerald-600" : "bg-slate-400"
+                            }`}
                             style={{ width: `${Math.min(100, (b / 180) * 100)}%` }}
                           />
                         </div>
-                        <span className={`font-bold ${b >= a ? "text-emerald-700" : "text-slate-400"}`}>
+                        <span
+                          className={`font-bold ${b >= a ? "text-emerald-700" : "text-slate-400"}`}
+                        >
                           {b}
                         </span>
                       </div>

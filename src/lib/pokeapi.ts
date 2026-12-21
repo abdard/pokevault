@@ -19,6 +19,7 @@ export interface PokemonSummary {
 export interface PokemonDetail extends PokemonSummary {
   types: string[];
   shinyArtwork: string;
+  cryUrl: string | null;
   heightMeters: number;
   weightKg: number;
   abilities: string[];
@@ -140,6 +141,7 @@ interface RawPokeApiResponse {
   types: Array<{ type: { name: string } }>;
   abilities: Array<{ ability: { name: string } }>;
   stats: Array<{ base_stat: number; stat: { name: string } }>;
+  cries?: { latest?: string | null; legacy?: string | null };
   sprites: {
     front_default: string | null;
     other?: {
@@ -167,6 +169,7 @@ function normalizePokemon(raw: RawPokeApiResponse): PokemonDetail {
     types: raw.types.map((t) => t.type.name),
     artwork,
     shinyArtwork,
+    cryUrl: raw.cries?.latest || raw.cries?.legacy || null,
     heightMeters: raw.height / 10,
     weightKg: raw.weight / 10,
     abilities: raw.abilities.map((a) => a.ability.name.replace(/-/g, " ")),
