@@ -92,6 +92,8 @@ export default function App() {
   const [typeMemberIds, setTypeMemberIds] = useState<Set<number> | null>(null);
   const [loadingType, setLoadingType] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
+  const [useHdArt, setUseHdArt] = useState(false);
+  const hasMountedFilterRef = useRef(false);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -267,6 +269,15 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileSheetOpen, showPartyModal, showCompareModal]);
+
+  // Auto-scroll back to top whenever filter/mode/generation changes
+  useEffect(() => {
+    if (!hasMountedFilterRef.current) {
+      hasMountedFilterRef.current = true;
+      return;
+    }
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [selectedGenId, selectedSpecialMode, selectedType]);
 
   // Toast auto-dismiss
   useEffect(() => {
@@ -641,6 +652,20 @@ export default function App() {
                   )}
                 </button>
 
+                {/* Sprite (Fast) vs HD Art Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setUseHdArt((v) => !v)}
+                  className={`inline-flex min-h-10 shrink-0 items-center rounded-xl border px-2.5 text-xs font-bold transition-all active:scale-95 ${
+                    useHdArt
+                      ? "border-[#D92B2B] bg-red-50 text-[#D92B2B]"
+                      : "border-[#141416]/15 bg-white text-[#141416]/75 hover:bg-[#F5F3EE]"
+                  }`}
+                  title="Ganti antara Sprite Ringan (super cepat) dan Official Artwork HD"
+                >
+                  {useHdArt ? "HD Art" : "Sprite"}
+                </button>
+
                 {hasAnyFilter && (
                   <button
                     type="button"
@@ -823,6 +848,7 @@ export default function App() {
             ) : (
               <VirtualizedPokemonGrid
                 items={filteredList}
+                useHdArt={useHdArt}
                 partyIds={partyIds}
                 compareIds={compareIds}
                 selectedId={activePokemon?.id ?? null}

@@ -266,10 +266,12 @@ export function StatCalculator({
 
                 <input
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   max={MAX_EV_PER_STAT}
                   value={evVal}
                   aria-label={`Angka EV ${SHOWDOWN_STAT_ABBR[key]}`}
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) =>
                     onChange({
                       ...build,
@@ -299,10 +301,12 @@ export function StatCalculator({
 
                 <input
                   type="number"
+                  inputMode="numeric"
                   min={0}
                   max={MAX_IV}
                   value={ivVal}
                   aria-label={`IV ${SHOWDOWN_STAT_ABBR[key]}`}
+                  onFocus={(e) => e.currentTarget.select()}
                   onChange={(e) =>
                     onChange({
                       ...build,

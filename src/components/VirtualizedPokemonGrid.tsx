@@ -26,6 +26,7 @@ function capitalize(str: string): string {
 
 interface PokemonCardProps {
   poke: PokemonSummary;
+  useHdArt: boolean;
   inParty: boolean;
   inCompare: boolean;
   isSelected: boolean;
@@ -37,6 +38,7 @@ interface PokemonCardProps {
 
 const PokemonCard = memo(function PokemonCard({
   poke,
+  useHdArt,
   inParty,
   inCompare,
   isSelected,
@@ -45,6 +47,7 @@ const PokemonCard = memo(function PokemonCard({
   onToggleParty,
   onCompare,
 }: PokemonCardProps) {
+  const imgSrc = useHdArt ? poke.artwork : (poke.thumb ?? poke.artwork);
   return (
     <article
       className={`group flex h-[204px] flex-col justify-between rounded-2xl border bg-[#FDFCFA] p-3 ${
@@ -77,9 +80,9 @@ const PokemonCard = memo(function PokemonCard({
           ) : null}
         </div>
 
-        <div className="my-2 flex h-22 items-center justify-center rounded-xl bg-[#F5F3EE] p-1.5">
+        <div className="my-2 flex h-22 items-center justify-center overflow-hidden rounded-xl bg-[#F5F3EE] p-1.5">
           <img
-            src={poke.thumb ?? poke.artwork}
+            src={imgSrc}
             alt={poke.name}
             width={80}
             height={80}
@@ -91,7 +94,7 @@ const PokemonCard = memo(function PokemonCard({
                 img.src = poke.artwork;
               }
             }}
-            className="h-20 w-20 object-contain"
+            className={`h-20 w-20 object-contain ${useHdArt ? "" : "scale-115"}`}
           />
         </div>
 
@@ -134,6 +137,7 @@ const PokemonCard = memo(function PokemonCard({
 
 interface VirtualizedPokemonGridProps {
   items: PokemonSummary[];
+  useHdArt: boolean;
   partyIds: Set<number>;
   compareIds: Set<number>;
   selectedId: number | null;
@@ -151,6 +155,7 @@ function getColumnCount(width: number): number {
 
 export function VirtualizedPokemonGrid({
   items,
+  useHdArt,
   partyIds,
   compareIds,
   selectedId,
@@ -238,6 +243,7 @@ export function VirtualizedPokemonGrid({
           <PokemonCard
             key={poke.id}
             poke={poke}
+            useHdArt={useHdArt}
             inParty={partyIds.has(poke.id)}
             inCompare={compareIds.has(poke.id)}
             isSelected={selectedId === poke.id}
