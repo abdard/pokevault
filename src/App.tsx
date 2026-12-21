@@ -62,6 +62,21 @@ const FILTER_TYPES = [
   "normal",
 ];
 
+const TYPE_DOT_COLORS: Record<string, string> = {
+  fire: "bg-orange-500",
+  water: "bg-sky-500",
+  grass: "bg-emerald-500",
+  electric: "bg-amber-400",
+  psychic: "bg-pink-500",
+  dragon: "bg-indigo-500",
+  ghost: "bg-violet-500",
+  dark: "bg-slate-700",
+  fairy: "bg-rose-400",
+  steel: "bg-zinc-400",
+  fighting: "bg-red-600",
+  normal: "bg-neutral-400",
+};
+
 function formatDexNo(id: number): string {
   return `#${String(id).padStart(4, "0")}`;
 }
@@ -478,9 +493,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* Toast Notification */}
+      {/* Toast Notification (Positioned cleanly above mobile bottom dock) */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">
+        <div className="fixed bottom-20 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg sm:bottom-6">
           {toast}
         </div>
       )}
@@ -490,14 +505,52 @@ export default function App() {
         <button
           type="button"
           onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed right-4 bottom-5 z-40 flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 shadow-md hover:bg-slate-50"
+          className="fixed right-4 bottom-20 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 shadow-md transition-transform active:scale-95 hover:bg-slate-50 sm:bottom-6"
           aria-label="Kembali ke atas"
         >
           <ArrowUp className="h-4 w-4" />
         </button>
       )}
 
-      <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 sm:py-7 space-y-5">
+      {/* Thumb-Friendly Mobile Bottom Dock */}
+      <nav
+        aria-label="Navigasi cepat mobile"
+        className="fixed right-3 bottom-3 left-3 z-30 flex items-center justify-around gap-1.5 rounded-2xl border border-slate-200 bg-white/95 p-1.5 shadow-lg backdrop-blur sm:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            setTimeout(() => searchInputRef.current?.focus(), 250);
+          }}
+          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold text-slate-700 active:scale-95 hover:bg-slate-100"
+        >
+          <Search className="h-4 w-4 text-slate-500" />
+          Cari
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowCompareModal(true)}
+          className={`flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold active:scale-95 ${
+            compareSlots.length > 0
+              ? "bg-red-50 text-red-700"
+              : "text-slate-700 hover:bg-slate-100"
+          }`}
+        >
+          <Swords className="h-4 w-4 text-red-600" />
+          Adu ({compareSlots.length}/2)
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowPartyModal(true)}
+          className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-2 text-xs font-semibold text-white active:scale-95"
+        >
+          <Users className="h-4 w-4" />
+          Party ({party.length}/6)
+        </button>
+      </nav>
+
+      <main className="mx-auto max-w-6xl px-4 pt-5 pb-24 sm:px-6 sm:py-7 space-y-5">
         {/* Compact Multi-Device Filter Panel (Single-Row Horizontal Scroll on Mobile!) */}
         <section className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -555,49 +608,66 @@ export default function App() {
             </div>
           </div>
 
-          {/* Generation Strip — Horizontal swipe on mobile, clean wrap on desktop */}
-          <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
-            {GENERATIONS.map((gen) => {
-              const active = gen.id === selectedGenId;
-              return (
-                <button
-                  key={gen.id}
-                  type="button"
-                  onClick={() => setSelectedGenId(gen.id)}
-                  className={`shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                    active
-                      ? "border-red-600 bg-red-600 text-white"
-                      : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400"
-                  }`}
-                >
-                  {gen.label}
-                  {gen.id !== 0 && (
-                    <span className={`ml-1 font-normal ${active ? "text-white/85" : "text-slate-400"}`}>
-                      · {gen.region}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
+          {/* Generation Strip — Labeled & thumb-friendly */}
+          <div className="space-y-1">
+            <span className="text-[11px] font-semibold text-slate-400">Generasi</span>
+            <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+              {GENERATIONS.map((gen) => {
+                const active = gen.id === selectedGenId;
+                return (
+                  <button
+                    key={gen.id}
+                    type="button"
+                    onClick={() => setSelectedGenId(gen.id)}
+                    className={`min-h-9 shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                      active
+                        ? "border-red-600 bg-red-600 text-white shadow-xs"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400"
+                    }`}
+                  >
+                    {gen.label}
+                    {gen.id !== 0 && (
+                      <span className={`ml-1 font-normal ${active ? "text-white/85" : "text-slate-400"}`}>
+                        · {gen.region}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {/* Element Filter Strip — Horizontal swipe on mobile, clean wrap on desktop */}
-          <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
-            {FILTER_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSelectedType(t)}
-                className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-semibold capitalize transition-colors ${
-                  selectedType === t
-                    ? "bg-slate-900 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-            {loadingType && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-slate-400" />}
+          {/* Element Filter Strip — Color-coded dots for instant visual scanning */}
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-400">Elemen</span>
+              {loadingType && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
+            </div>
+            <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+              {FILTER_TYPES.map((t) => {
+                const active = selectedType === t;
+                const dotColor = TYPE_DOT_COLORS[t];
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setSelectedType(t)}
+                    className={`inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold capitalize transition-all active:scale-95 ${
+                      active
+                        ? t === "all"
+                          ? "border-slate-900 bg-slate-900 text-white"
+                          : `${TYPE_COLORS[t] ?? "bg-slate-900 text-white"} ring-1 ring-slate-900/20`
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    {dotColor && (
+                      <span className={`h-2 w-2 rounded-full ${dotColor}`} aria-hidden="true" />
+                    )}
+                    {t === "all" ? "Semua" : t}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 
@@ -685,31 +755,32 @@ export default function App() {
                       </h2>
                     </button>
 
-                    <div className="mt-3 flex gap-1.5 border-t border-slate-100 pt-2.5">
+                    <div className="relative z-10 mt-3 grid grid-cols-2 gap-1.5 border-t border-slate-100 pt-2.5">
                       <button
                         type="button"
                         onClick={() => togglePartyById(poke.id)}
-                        className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                        className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold transition-all active:scale-95 ${
                           inParty
-                            ? "bg-emerald-600 text-white"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            ? "bg-emerald-600 text-white shadow-2xs"
+                            : "bg-slate-100 text-slate-800 hover:bg-slate-200"
                         }`}
                       >
-                        {inParty ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                        Party
+                        {inParty ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                        {inParty ? "Di Party" : "Party"}
                       </button>
                       <button
                         type="button"
                         onClick={() => addToCompareById(poke.id)}
-                        className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                        className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-semibold transition-all active:scale-95 ${
                           inCompare
-                            ? "bg-red-600 text-white"
-                            : "border border-slate-200 text-slate-600 hover:bg-slate-50"
+                            ? "bg-red-600 text-white shadow-2xs"
+                            : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                         }`}
                         title="Bandingkan statistik"
                         aria-label={`Bandingkan ${poke.name}`}
                       >
                         <Swords className="h-3.5 w-3.5" />
+                        {inCompare ? "Dipilih" : "Adu"}
                       </button>
                     </div>
                   </article>
@@ -800,46 +871,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="relative z-10 mt-3 flex flex-col items-center">
-                <div className="mb-2 flex flex-wrap justify-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={speakDexEntry}
-                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                      isSpeaking
-                        ? "bg-sky-600 text-white"
-                        : "bg-white/85 text-slate-900 hover:bg-white"
-                    }`}
-                    title="Bacakan entri Pokédex seperti di anime"
-                  >
-                    <Radio className="h-3.5 w-3.5" />
-                    Dex Voice
-                  </button>
-                  {activePokemon.cryUrl && (
-                    <button
-                      type="button"
-                      onClick={() => playCry(activePokemon.cryUrl)}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-white/85 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-white"
-                      title="Putar suara Cry Pokémon"
-                    >
-                      <Volume2 className="h-3.5 w-3.5 text-red-600" />
-                      Cry
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setShowShiny((v) => !v)}
-                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                      showShiny
-                        ? "bg-amber-400 text-slate-950"
-                        : "bg-white/85 text-slate-700 hover:bg-white"
-                    }`}
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {showShiny ? "Shiny ON" : "Shiny"}
-                  </button>
-                </div>
-
+              <div className="relative z-10 mt-2 flex flex-col items-center">
                 <img
                   src={showShiny ? activePokemon.shinyArtwork : activePokemon.artwork}
                   alt={activePokemon.name}
@@ -858,6 +890,46 @@ export default function App() {
                     </span>
                   ))}
                 </div>
+
+                {/* Unified Media Action Dock below artwork */}
+                <div className="mt-3 inline-flex flex-wrap items-center justify-center gap-1 rounded-xl bg-white/75 p-1 backdrop-blur-xs">
+                  <button
+                    type="button"
+                    onClick={speakDexEntry}
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all active:scale-95 ${
+                      isSpeaking
+                        ? "bg-sky-600 text-white shadow-xs"
+                        : "text-slate-800 hover:bg-white"
+                    }`}
+                    title="Bacakan entri Pokédex seperti di anime"
+                  >
+                    <Radio className="h-3.5 w-3.5" />
+                    Dex Voice
+                  </button>
+                  {activePokemon.cryUrl && (
+                    <button
+                      type="button"
+                      onClick={() => playCry(activePokemon.cryUrl)}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-slate-800 transition-all active:scale-95 hover:bg-white"
+                      title="Putar suara Cry Pokémon"
+                    >
+                      <Volume2 className="h-3.5 w-3.5 text-red-600" />
+                      Cry
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowShiny((v) => !v)}
+                    className={`inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                      showShiny
+                        ? "bg-amber-400 text-slate-950 shadow-xs"
+                        : "text-slate-700 hover:bg-white"
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {showShiny ? "Shiny ON" : "Shiny"}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -869,36 +941,7 @@ export default function App() {
                 </p>
               )}
 
-            {/* Quick In-Modal Actions */}
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => togglePartyById(activePokemon.id)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-semibold transition-colors ${
-                  party.some((p) => p.id === activePokemon.id)
-                    ? "bg-emerald-600 text-white"
-                    : "bg-slate-900 text-white hover:bg-slate-800"
-                }`}
-              >
-                {party.some((p) => p.id === activePokemon.id) ? (
-                  <>
-                    <Check className="h-3.5 w-3.5" /> Ada di Party
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-3.5 w-3.5" /> Masuk Party
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => addToCompareById(activePokemon.id)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                <Swords className="h-3.5 w-3.5 text-red-600" />
-                Adu Statistik
-              </button>
-            </div>
+            {/* Quick In-Modal Actions moved to sticky footer for thumb reach */}
 
             <div className="grid grid-cols-3 gap-2 text-center text-xs tabular-stat">
               <div className="rounded-xl bg-slate-50 p-2.5">
@@ -1014,6 +1057,37 @@ export default function App() {
                 </div>
               )}
             </div>
+            </div>
+
+            {/* Sticky Bottom Action Bar in Detail Modal */}
+            <div className="sticky bottom-0 z-20 grid grid-cols-2 gap-2 border-t border-slate-200 bg-white/95 px-5 py-3 backdrop-blur">
+              <button
+                type="button"
+                onClick={() => togglePartyById(activePokemon.id)}
+                className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl text-xs font-semibold transition-all active:scale-95 ${
+                  party.some((p) => p.id === activePokemon.id)
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : "bg-slate-900 text-white hover:bg-slate-800"
+                }`}
+              >
+                {party.some((p) => p.id === activePokemon.id) ? (
+                  <>
+                    <Check className="h-4 w-4" /> Di Party
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4" /> Masuk Party
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => addToCompareById(activePokemon.id)}
+                className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800 transition-all active:scale-95 hover:bg-slate-50"
+              >
+                <Swords className="h-4 w-4 text-red-600" />
+                Adu Statistik
+              </button>
             </div>
           </div>
         </div>

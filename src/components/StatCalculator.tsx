@@ -118,26 +118,34 @@ export function StatCalculator({
       </div>
 
       {/* Quick Competitive Presets */}
-      <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
-        {COMPETITIVE_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            onClick={() => onChange(preset.apply(build))}
-            className="min-h-9 shrink-0 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:border-slate-400 hover:bg-slate-50"
-          >
-            {preset.label}
-          </button>
-        ))}
+      <div className="space-y-1.5">
+        <span className="text-[11px] font-semibold text-slate-500">Preset Cepat (1 Tap)</span>
+        <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5">
+          {COMPETITIVE_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onChange(preset.apply(build))}
+              className={`min-h-9 shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                preset.id === "reset"
+                  ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-slate-400 hover:bg-slate-50"
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Stat Rows with Final Value + EV Slider/Input + IV Input */}
-      <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-        <div className="grid grid-cols-[44px_38px_1fr_44px_38px] items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">
+      {/* Stat Rows with Final Value + EV Slider/Input + Quick Max/0 Toggle + IV Input */}
+      <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+        <div className="grid grid-cols-[40px_34px_1fr_42px_40px_36px] items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-slate-400">
           <span>Stat</span>
           <span className="text-right">Final</span>
-          <span className="pl-1">EV Slider</span>
-          <span className="text-center">EV</span>
+          <span className="pl-1">EV</span>
+          <span className="text-center">Nilai</span>
+          <span className="text-center">Cepat</span>
           <span className="text-center">IV</span>
         </div>
 
@@ -147,10 +155,11 @@ export function StatCalculator({
           const finalVal = finalStats[key];
           const evVal = build.evs[key] ?? 0;
           const ivVal = build.ivs[key] ?? MAX_IV;
+          const isMaxed = evVal >= MAX_EV_PER_STAT;
 
           return (
             <div key={key} className="space-y-1">
-              <div className="grid grid-cols-[44px_38px_1fr_44px_38px] items-center gap-1.5 text-xs tabular-stat">
+              <div className="grid grid-cols-[40px_34px_1fr_42px_40px_36px] items-center gap-1 text-xs tabular-stat">
                 <span className="font-semibold text-slate-700">
                   {SHOWDOWN_STAT_ABBR[key]}
                   {mult > 1 && <span className="ml-0.5 text-emerald-600">+</span>}
@@ -182,7 +191,7 @@ export function StatCalculator({
                       evs: clampEvChange(build.evs, key, Number(e.target.value)),
                     })
                   }
-                  className="h-1.5 w-full cursor-pointer accent-red-600"
+                  className="h-2 w-full cursor-pointer accent-red-600"
                 />
 
                 <input
@@ -197,8 +206,26 @@ export function StatCalculator({
                       evs: clampEvChange(build.evs, key, Number(e.target.value)),
                     })
                   }
-                  className="w-full rounded-md border border-slate-200 bg-white px-1 py-0.5 text-center text-[11px] font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
+                  className="h-8 w-full rounded-md border border-slate-200 bg-white px-1 text-center text-[11px] font-semibold text-slate-900 focus:border-slate-900 focus:outline-none"
                 />
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    onChange({
+                      ...build,
+                      evs: clampEvChange(build.evs, key, isMaxed ? 0 : MAX_EV_PER_STAT),
+                    })
+                  }
+                  className={`min-h-8 rounded-md px-1.5 text-[10px] font-bold transition-colors active:scale-95 ${
+                    isMaxed
+                      ? "bg-red-600 text-white hover:bg-red-700"
+                      : "border border-slate-200 bg-white text-slate-700 hover:border-slate-400"
+                  }`}
+                  title={isMaxed ? "Reset EV ke 0" : "Isi EV maksimal"}
+                >
+                  {isMaxed ? "0" : "Max"}
+                </button>
 
                 <input
                   type="number"
@@ -212,7 +239,7 @@ export function StatCalculator({
                       ivs: { ...build.ivs, [key]: clampIv(Number(e.target.value)) },
                     })
                   }
-                  className="w-full rounded-md border border-slate-200 bg-white px-1 py-0.5 text-center text-[11px] font-semibold text-slate-700 focus:border-slate-900 focus:outline-none"
+                  className="h-8 w-full rounded-md border border-slate-200 bg-white px-1 text-center text-[11px] font-semibold text-slate-700 focus:border-slate-900 focus:outline-none"
                 />
               </div>
 
