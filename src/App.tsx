@@ -22,15 +22,18 @@ import {
 } from "lucide-react";
 import {
   GENERATIONS,
+  SPECIAL_MODES,
   TYPE_COLORS,
   TYPE_HERO_THEMES,
   fetchAllPokemonIndex,
   fetchTypeMemberIds,
   fetchPokemonDetail,
   fetchSpeciesInfo,
+  type FormCategory,
   type PokemonSummary,
   type PokemonDetail,
   type EvolutionStage,
+  type PokemonVariety,
 } from "./lib/pokeapi";
 import { analyzePartyBalance } from "./lib/type-chart";
 import {
@@ -77,8 +80,15 @@ const TYPE_DOT_COLORS: Record<string, string> = {
   normal: "bg-neutral-400",
 };
 
+const FORM_BADGE_LABELS: Record<FormCategory, { label: string; style: string }> = {
+  hisui: { label: "HISUI", style: "bg-amber-100 text-amber-900 border-amber-200" },
+  mega: { label: "MEGA", style: "bg-fuchsia-100 text-fuchsia-900 border-fuchsia-200" },
+  gmax: { label: "G-MAX", style: "bg-rose-100 text-rose-900 border-rose-200" },
+  regional: { label: "REGIONAL", style: "bg-teal-100 text-teal-900 border-teal-200" },
+};
+
 function formatDexNo(id: number): string {
-  return `#${String(id).padStart(4, "0")}`;
+  return id > 10000 ? "FORM" : `#${String(id).padStart(4, "0")}`;
 }
 
 function capitalize(str: string): string {
@@ -102,6 +112,7 @@ export default function App() {
   const [reloadTick, setReloadTick] = useState(0);
 
   const [selectedGenId, setSelectedGenId] = useState<number>(0);
+  const [selectedSpecialMode, setSelectedSpecialMode] = useState<FormCategory | null>(null);
   const [query, setQuery] = useState("");
   const [selectedType, setSelectedType] = useState("all");
   const [typeMemberIds, setTypeMemberIds] = useState<Set<number> | null>(null);
@@ -119,6 +130,7 @@ export default function App() {
   const [showShiny, setShowShiny] = useState(false);
   const [speciesGenus, setSpeciesGenus] = useState("");
   const [speciesFlavor, setSpeciesFlavor] = useState("");
+  const [speciesVarieties, setSpeciesVarieties] = useState<PokemonVariety[]>([]);
   const [evolutions, setEvolutions] = useState<EvolutionStage[]>([]);
   const [loadingEvo, setLoadingEvo] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -208,16 +220,18 @@ export default function App() {
     if (!activePokemon) {
       setSpeciesGenus("");
       setSpeciesFlavor("");
+      setSpeciesVarieties([]);
       setEvolutions([]);
       return;
     }
     let mounted = true;
     setLoadingEvo(true);
-    fetchSpeciesInfo(activePokemon.id)
+    fetchSpeciesInfo(activePokemon.speciesId ?? activePokemon.id)
       .then((info) => {
         if (mounted) {
           setSpeciesGenus(info.genus);
           setSpeciesFlavor(info.flavorText);
+          setSpeciesVarieties(info.varieties);
           setEvolutions(info.evolutions);
         }
       })
@@ -225,6 +239,7 @@ export default function App() {
         if (mounted) {
           setSpeciesGenus("");
           setSpeciesFlavor("");
+          setSpeciesVarieties([]);
           setEvolutions([]);
         }
       })
@@ -278,17 +293,24 @@ export default function App() {
   const filteredList = useMemo(() => {
     const q = query.trim().toLowerCase();
     return allPokemon.filter((p) => {
-      if (p.id < currentGen.start || p.id > currentGen.end) return false;
+      if (selectedSpecialMode) {
+        if (p.formCategory !== selectedSpecialMode) return false;
+      } else if (selectedGenId === 0) {
+        // On "Semua", show National Dex 1-1025 by default, or include special forms when searching
+        if (!q && p.id > 1025) return false;
+      } else {
+        if (p.id < currentGen.start || p.id > currentGen.end) return false;
+      }
       if (typeMemberIds && !typeMemberIds.has(p.id)) return false;
       if (q && !p.name.toLowerCase().includes(q) && !String(p.id).includes(q)) return false;
       return true;
     });
-  }, [allPokemon, currentGen, typeMemberIds, query]);
+  }, [allPokemon, currentGen, selectedGenId, selectedSpecialMode, typeMemberIds, query]);
 
   // Reset visible window when filters change
   useEffect(() => {
     setVisibleCount(INITIAL_VISIBLE);
-  }, [selectedGenId, selectedType, query]);
+  }, [selectedGenId, selectedSpecialMode, selectedType, query]);
 
   // Automatic infinite scroll — keeps DOM lean (~1,200 nodes) while revealing all 1,025 seamlessly
   useEffect(() => {
@@ -311,7 +333,11 @@ export default function App() {
     [filteredList, visibleCount]
   );
 
-  const hasActiveFilter = selectedGenId !== 0 || selectedType !== "all" || query.trim() !== "";
+  const hasActiveFilter =
+    selectedGenId !== 0 ||
+    selectedSpecialMode !== null ||
+    selectedType !== "all" ||
+    query.trim() !== "";
 
   async function openDetail(id: number, initialTab: "base" | "build" = "base") {
     setLoadingDetailId(id);
@@ -595,6 +621,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setSelectedGenId(0);
+                    setSelectedSpecialMode(null);
                     setSelectedType("all");
                     setQuery("");
                   }}
@@ -613,12 +640,15 @@ export default function App() {
             <span className="text-[11px] font-semibold text-slate-400">Generasi</span>
             <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
               {GENERATIONS.map((gen) => {
-                const active = gen.id === selectedGenId;
+                const active = selectedSpecialMode === null && gen.id === selectedGenId;
                 return (
                   <button
                     key={gen.id}
                     type="button"
-                    onClick={() => setSelectedGenId(gen.id)}
+                    onClick={() => {
+                      setSelectedSpecialMode(null);
+                      setSelectedGenId(gen.id);
+                    }}
                     className={`min-h-9 shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
                       active
                         ? "border-red-600 bg-red-600 text-white shadow-xs"
@@ -631,6 +661,37 @@ export default function App() {
                         · {gen.region}
                       </span>
                     )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Special Modes & Forms Strip (Hisui, Mega/Primal, Gigantamax, Regional) */}
+          <div className="space-y-1">
+            <span className="text-[11px] font-semibold text-slate-400">
+              Mode & Form Khusus (Hisui · Mega · Gigantamax · Regional)
+            </span>
+            <div className="no-scrollbar flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap">
+              {SPECIAL_MODES.map((mode) => {
+                const active = selectedSpecialMode === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedSpecialMode((prev) => (prev === mode.id ? null : mode.id))
+                    }
+                    className={`min-h-9 shrink-0 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all active:scale-95 ${
+                      active
+                        ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                        : "border-slate-200 bg-white text-slate-700 hover:border-slate-400"
+                    }`}
+                  >
+                    {mode.label}
+                    <span className={`ml-1 font-normal ${active ? "text-white/75" : "text-slate-400"}`}>
+                      · {mode.hint}
+                    </span>
                   </button>
                 );
               })}
@@ -734,7 +795,15 @@ export default function App() {
                       className="relative z-10 text-left focus:outline-none"
                     >
                       <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-stat">
-                        <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
+                        {poke.formCategory && poke.id > 10000 ? (
+                          <span
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${FORM_BADGE_LABELS[poke.formCategory].style}`}
+                          >
+                            {FORM_BADGE_LABELS[poke.formCategory].label}
+                          </span>
+                        ) : (
+                          <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
+                        )}
                         {isBusy && <Loader2 className="h-3 w-3 animate-spin text-red-600" />}
                       </div>
 
@@ -844,8 +913,8 @@ export default function App() {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    disabled={activePokemon.id <= 1}
-                    onClick={() => openDetail(activePokemon.id - 1)}
+                    disabled={(activePokemon.speciesId ?? activePokemon.id) <= 1}
+                    onClick={() => openDetail((activePokemon.speciesId ?? activePokemon.id) - 1)}
                     className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white disabled:opacity-30"
                     aria-label="Pokémon sebelumnya"
                   >
@@ -853,8 +922,8 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    disabled={activePokemon.id >= 1025}
-                    onClick={() => openDetail(activePokemon.id + 1)}
+                    disabled={(activePokemon.speciesId ?? activePokemon.id) >= 1025}
+                    onClick={() => openDetail((activePokemon.speciesId ?? activePokemon.id) + 1)}
                     className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-lg bg-white/65 text-slate-800 hover:bg-white disabled:opacity-30"
                     aria-label="Pokémon berikutnya"
                   >
@@ -870,6 +939,29 @@ export default function App() {
                   </button>
                 </div>
               </div>
+
+              {/* Alternate Form Switcher (Normal / Mega / Gigantamax / Hisui / Regional) */}
+              {speciesVarieties.length > 1 && (
+                <div className="relative z-10 mt-3 flex flex-wrap gap-1.5">
+                  {speciesVarieties.map((v) => {
+                    const isCurrentForm = v.id === activePokemon.id;
+                    return (
+                      <button
+                        key={v.id}
+                        type="button"
+                        onClick={() => openDetail(v.id, modalTab)}
+                        className={`min-h-8 rounded-lg px-2.5 py-1 text-[11px] font-bold transition-all active:scale-95 ${
+                          isCurrentForm
+                            ? "bg-slate-900 text-white shadow-xs"
+                            : "bg-white/75 text-slate-800 hover:bg-white"
+                        }`}
+                      >
+                        {v.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               <div className="relative z-10 mt-2 flex flex-col items-center">
                 <img
