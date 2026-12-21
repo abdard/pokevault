@@ -210,14 +210,51 @@ export default function App() {
     }
   }, [activePokemon]);
 
-  // Lock background scroll whenever a modal or mobile bottom sheet is open
+  // Lock background scroll & trap keyboard focus whenever a modal/sheet is open
   useEffect(() => {
     const anyModalOpen = Boolean(mobileSheetOpen || showPartyModal || showCompareModal);
     if (!anyModalOpen) return;
+
+    const previouslyFocused = document.activeElement as HTMLElement | null;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+
+    const getFocusable = () => {
+      const dialog = document.querySelector('[role="dialog"]');
+      if (!dialog) return [];
+      return Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+    };
+
+    const focusTimer = setTimeout(() => {
+      const first = getFocusable()[0];
+      first?.focus();
+    }, 20);
+
+    const onTrapKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const nodes = getFocusable();
+      if (nodes.length === 0) return;
+      const first = nodes[0];
+      const last = nodes[nodes.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", onTrapKeyDown);
     return () => {
+      clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onTrapKeyDown);
       document.body.style.overflow = prevOverflow;
+      previouslyFocused?.focus();
     };
   }, [mobileSheetOpen, showPartyModal, showCompareModal]);
 
