@@ -10,19 +10,31 @@ export interface EvolutionStage {
   artwork: string;
 }
 
+export type FormCategory = "hisui" | "mega" | "gmax" | "regional";
+
+export interface PokemonVariety {
+  id: number;
+  name: string;
+  label: string;
+  isDefault: boolean;
+}
+
 export interface PokemonSpeciesInfo {
   genus: string;
   flavorText: string;
   evolutions: EvolutionStage[];
+  varieties: PokemonVariety[];
 }
 
 export interface PokemonSummary {
   id: number;
   name: string;
   artwork: string;
+  formCategory?: FormCategory | null;
 }
 
 export interface PokemonDetail extends PokemonSummary {
+  speciesId?: number;
   types: string[];
   shinyArtwork: string;
   cryUrl: string | null;
@@ -120,12 +132,59 @@ function extractIdFromUrl(url: string): number {
   return match ? Number(match[1]) : 0;
 }
 
+export interface SpecialModeFilter {
+  id: FormCategory;
+  label: string;
+  hint: string;
+}
+
+export const SPECIAL_MODES: SpecialModeFilter[] = [
+  { id: "hisui", label: "Hisui (Masa Lalu)", hint: "Legends: Arceus" },
+  { id: "mega", label: "Mega & Primal", hint: "Gen 6" },
+  { id: "gmax", label: "Gigantamax", hint: "Gen 8" },
+  { id: "regional", label: "Alola / Galar / Paldea", hint: "Regional" },
+];
+
+export function detectFormCategory(name: string, id: number): FormCategory | null {
+  const lower = name.toLowerCase();
+  if (lower.includes("-hisui") || (id >= 899 && id <= 905)) return "hisui";
+  if (lower.includes("-mega") || lower.includes("-primal")) return "mega";
+  if (lower.includes("-gmax")) return "gmax";
+  if (
+    lower.includes("-alola") ||
+    lower.includes("-galar") ||
+    lower.includes("-paldea")
+  ) {
+    return "regional";
+  }
+  return null;
+}
+
+export function formatVarietyLabel(name: string, isDefault: boolean): string {
+  if (isDefault) return "Normal";
+  const lower = name.toLowerCase();
+  if (lower.endsWith("-mega-x")) return "Mega X";
+  if (lower.endsWith("-mega-y")) return "Mega Y";
+  if (lower.endsWith("-mega")) return "Mega";
+  if (lower.endsWith("-primal")) return "Primal";
+  if (lower.endsWith("-gmax")) return "Gigantamax";
+  if (lower.includes("-hisui")) return "Hisui";
+  if (lower.includes("-alola")) return "Alola";
+  if (lower.includes("-galar")) return "Galar";
+  if (lower.includes("-paldea")) return "Paldea";
+  const parts = name.split("-");
+  const suffix = parts.slice(1).join(" ");
+  return suffix
+    ? suffix.replace(/\b\w/g, (c) => c.toUpperCase())
+    : "Form";
+}
+
 export async function fetchAllPokemonIndex(): Promise<PokemonSummary[]> {
   if (indexCache) return indexCache;
 
-  const res = await fetch("https://pokeapi.co/api/v2/pokemon?limit=1025&offset=0");
+  const res = await fetch("https://pokeapi.co/api/v2/pokemon?limit=1350&offset=0");
   if (!res.ok) {
-    throw new Error("Gagal memuat indeks National Dex dari PokéAPI");
+    throw new Error("Gagal memuat indeks Pokédex dari PokéAPI");
   }
   const json = (await res.json()) as {
     results: Array<{ name: string; url: string }>;
@@ -134,9 +193,10 @@ export async function fetchAllPokemonIndex(): Promise<PokemonSummary[]> {
   indexCache = json.results
     .map((item) => {
       const id = extractIdFromUrl(item.url);
-      return { id, name: item.name, artwork: artworkUrl(id) };
+      const formCategory = detectFormCategory(item.name, id);
+      return { id, name: item.name, artwork: artworkUrl(id), formCategory };
     })
-    .filter((p) => p.id >= 1 && p.id <= 1025);
+    .filter((p) => (p.id >= 1 && p.id <= 1025) || p.formCategory !== null);
 
   return indexCache;
 }
@@ -155,7 +215,7 @@ export async function fetchTypeMemberIds(type: string): Promise<Set<number>> {
   const ids = new Set<number>();
   for (const entry of json.pokemon) {
     const id = extractIdFromUrl(entry.pokemon.url);
-    if (id >= 1 && id <= 1025) ids.add(id);
+    if (id > 0) ids.add(id);
   }
   typeMemberCache.set(key, ids);
   return ids;
@@ -166,6 +226,7 @@ interface RawPokeApiResponse {
   name: string;
   height: number;
   weight: number;
+  species?: { url: string };
   types: Array<{ type: { name: string } }>;
   abilities: Array<{ ability: { name: string } }>;
   stats: Array<{ base_stat: number; stat: { name: string } }>;
@@ -190,10 +251,13 @@ function normalizePokemon(raw: RawPokeApiResponse): PokemonDetail {
   const official = raw.sprites.other?.["official-artwork"];
   const artwork = official?.front_default || raw.sprites.front_default || artworkUrl(raw.id);
   const shinyArtwork = official?.front_shiny || artwork;
+  const speciesId = raw.species?.url ? extractIdFromUrl(raw.species.url) : raw.id;
 
   return {
     id: raw.id,
+    speciesId: speciesId > 0 ? speciesId : raw.id,
     name: raw.name,
+    formCategory: detectFormCategory(raw.name, raw.id),
     types: raw.types.map((t) => t.type.name),
     artwork,
     shinyArtwork,
@@ -242,19 +306,20 @@ function cleanFlavorText(text: string): string {
   return text.replace(/[\f\n\r]+/g, " ").replace(/\s{2,}/g, " ").trim();
 }
 
-export async function fetchSpeciesInfo(pokemonId: number): Promise<PokemonSpeciesInfo> {
-  const cached = speciesCache.get(pokemonId);
+export async function fetchSpeciesInfo(speciesId: number): Promise<PokemonSpeciesInfo> {
+  const cached = speciesCache.get(speciesId);
   if (cached) return cached;
 
-  const speciesRes = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${pokemonId}`);
+  const speciesRes = await fetch(`https://pokeapi.co/api/v2/pokemon-species/${speciesId}`);
   if (!speciesRes.ok) {
-    return { genus: "", flavorText: "", evolutions: [] };
+    return { genus: "", flavorText: "", evolutions: [], varieties: [] };
   }
 
   const speciesJson = (await speciesRes.json()) as {
     genera?: Array<{ genus: string; language: { name: string } }>;
     flavor_text_entries?: Array<{ flavor_text: string; language: { name: string } }>;
     evolution_chain?: { url?: string };
+    varieties?: Array<{ is_default: boolean; pokemon: { name: string; url: string } }>;
   };
 
   const genus =
@@ -265,7 +330,16 @@ export async function fetchSpeciesInfo(pokemonId: number): Promise<PokemonSpecie
   const rawFlavor = enEntries[enEntries.length - 1]?.flavor_text ?? "";
   const flavorText = rawFlavor ? cleanFlavorText(rawFlavor) : "";
 
-  let evolutions = evolutionCache.get(pokemonId) ?? [];
+  const varieties: PokemonVariety[] = (speciesJson.varieties ?? [])
+    .map((v) => ({
+      id: extractIdFromUrl(v.pokemon.url),
+      name: v.pokemon.name,
+      label: formatVarietyLabel(v.pokemon.name, v.is_default),
+      isDefault: v.is_default,
+    }))
+    .filter((v) => v.id > 0);
+
+  let evolutions = evolutionCache.get(speciesId) ?? [];
   const chainUrl = speciesJson.evolution_chain?.url;
   if (evolutions.length === 0 && chainUrl) {
     const chainRes = await fetch(chainUrl);
@@ -280,8 +354,8 @@ export async function fetchSpeciesInfo(pokemonId: number): Promise<PokemonSpecie
     }
   }
 
-  const info: PokemonSpeciesInfo = { genus, flavorText, evolutions };
-  speciesCache.set(pokemonId, info);
+  const info: PokemonSpeciesInfo = { genus, flavorText, evolutions, varieties };
+  speciesCache.set(speciesId, info);
   return info;
 }
 
