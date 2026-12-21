@@ -30,6 +30,7 @@ export interface PokemonSummary {
   id: number;
   name: string;
   artwork: string;
+  thumb?: string;
   formCategory?: FormCategory | null;
 }
 
@@ -127,6 +128,10 @@ function artworkUrl(id: number): string {
   return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
 }
 
+function spriteThumbUrl(id: number): string {
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+}
+
 function extractIdFromUrl(url: string): number {
   const match = url.match(/\/(\d+)\/?$/);
   return match ? Number(match[1]) : 0;
@@ -194,7 +199,13 @@ export async function fetchAllPokemonIndex(): Promise<PokemonSummary[]> {
     .map((item) => {
       const id = extractIdFromUrl(item.url);
       const formCategory = detectFormCategory(item.name, id);
-      return { id, name: item.name, artwork: artworkUrl(id), formCategory };
+      return {
+        id,
+        name: item.name,
+        artwork: artworkUrl(id),
+        thumb: spriteThumbUrl(id),
+        formCategory,
+      };
     })
     .filter((p) => (p.id >= 1 && p.id <= 1025) || p.formCategory !== null);
 

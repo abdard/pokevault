@@ -1,16 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Search,
   Swords,
   Users,
-  Plus,
   Trash2,
   X,
-  Check,
   Loader2,
   ShieldAlert,
   ShieldCheck,
-  ArrowUp,
   RotateCcw,
   SlidersHorizontal,
   Copy,
@@ -39,10 +36,10 @@ import {
   type PokemonBuild,
 } from "./lib/competitive";
 import { PokemonInspector } from "./components/PokemonInspector";
+import { VirtualizedPokemonGrid } from "./components/VirtualizedPokemonGrid";
+import { BackToTopButton } from "./components/BackToTopButton";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
-const INITIAL_VISIBLE = 24;
-const SCROLL_STEP = 24;
 
 const FILTER_TYPES = [
   "all",
@@ -75,17 +72,6 @@ const TYPE_DOT_COLORS: Record<string, string> = {
   normal: "bg-neutral-400",
 };
 
-const FORM_BADGE_LABELS: Record<FormCategory, { label: string; style: string }> = {
-  hisui: { label: "HISUI", style: "bg-amber-100 text-amber-900 border-amber-300" },
-  mega: { label: "MEGA", style: "bg-fuchsia-100 text-fuchsia-900 border-fuchsia-300" },
-  gmax: { label: "G-MAX", style: "bg-rose-100 text-rose-900 border-rose-300" },
-  regional: { label: "REGIONAL", style: "bg-teal-100 text-teal-900 border-teal-300" },
-};
-
-function formatDexNo(id: number): string {
-  return id > 10000 ? "FORM" : `#${String(id).padStart(4, "0")}`;
-}
-
 function capitalize(str: string): string {
   return str
     .split("-")
@@ -107,10 +93,7 @@ export default function App() {
   const [loadingType, setLoadingType] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
 
-  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE);
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
-  const [showBackToTop, setShowBackToTop] = useState(false);
 
   // Split-View Live Inspector state (docked on desktop, bottom-sheet on mobile)
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
@@ -292,15 +275,6 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Back to Top scroll listener
-  useEffect(() => {
-    function onScroll() {
-      setShowBackToTop(window.scrollY > 560);
-    }
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, []);
-
   const currentGen = GENERATIONS.find((g) => g.id === selectedGenId) ?? GENERATIONS[0];
 
   const filteredList = useMemo(() => {
@@ -319,58 +293,56 @@ export default function App() {
     });
   }, [allPokemon, currentGen, selectedGenId, selectedSpecialMode, typeMemberIds, query]);
 
-  useEffect(() => {
-    setVisibleCount(INITIAL_VISIBLE);
-  }, [selectedGenId, selectedSpecialMode, selectedType, query]);
-
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || visibleCount >= filteredList.length) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          setVisibleCount((prev) => Math.min(prev + SCROLL_STEP, filteredList.length));
-        }
-      },
-      { rootMargin: "360px" }
-    );
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [visibleCount, filteredList.length]);
-
-  const displayedList = useMemo(
-    () => filteredList.slice(0, visibleCount),
-    [filteredList, visibleCount]
-  );
+  const partyIds = useMemo(() => new Set(party.map((p) => p.id)), [party]);
+  const compareIds = useMemo(() => new Set(compareSlots.map((p) => p.id)), [compareSlots]);
 
   const activeFilterCount =
     (selectedGenId !== 0 ? 1 : 0) + (selectedType !== "all" ? 1 : 0);
   const hasAnyFilter =
     activeFilterCount > 0 || selectedSpecialMode !== null || query.trim() !== "";
 
-  async function selectPokemon(
-    id: number,
-    initialTab: "base" | "build" = "base",
-    openSheetOnMobile = true
-  ) {
-    setLoadingDetailId(id);
-    setError(null);
-    try {
-      const detail = await fetchPokemonDetail(id);
-      const savedMember = party.find((p) => p.id === detail.id);
-      setActivePokemon(detail);
-      setModalTab(initialTab);
-      setDraftBuild(savedMember?.build ?? createDefaultBuild(detail.abilities[0] ?? ""));
-      setShowShiny(false);
-      if (openSheetOnMobile && window.innerWidth < 1024) {
-        setMobileSheetOpen(true);
+  const partyRef = useRef(party);
+  partyRef.current = party;
+  const activePokemonRef = useRef(activePokemon);
+  activePokemonRef.current = activePokemon;
+  const draftBuildRef = useRef(draftBuild);
+  draftBuildRef.current = draftBuild;
+  const compareSlotsRef = useRef(compareSlots);
+  compareSlotsRef.current = compareSlots;
+
+  const selectPokemon = useCallback(
+    async (
+      id: number,
+      initialTab: "base" | "build" = "base",
+      openSheetOnMobile = true
+    ) => {
+      setLoadingDetailId(id);
+      setError(null);
+      try {
+        const detail = await fetchPokemonDetail(id);
+        const savedMember = partyRef.current.find((p) => p.id === detail.id);
+        setActivePokemon(detail);
+        setModalTab(initialTab);
+        setDraftBuild(savedMember?.build ?? createDefaultBuild(detail.abilities[0] ?? ""));
+        setShowShiny(false);
+        if (openSheetOnMobile && window.innerWidth < 1024) {
+          setMobileSheetOpen(true);
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Gagal memuat detail Pokémon");
+      } finally {
+        setLoadingDetailId(null);
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat detail Pokémon");
-    } finally {
-      setLoadingDetailId(null);
-    }
-  }
+    },
+    []
+  );
+
+  const handleCardSelect = useCallback(
+    (id: number) => {
+      void selectPokemon(id, "base", true);
+    },
+    [selectPokemon]
+  );
 
   function handleBuildChange(nextBuild: PokemonBuild) {
     setDraftBuild(nextBuild);
@@ -382,14 +354,14 @@ export default function App() {
     );
   }
 
-  async function togglePartyById(id: number) {
-    const existing = party.find((p) => p.id === id);
+  const togglePartyById = useCallback(async (id: number) => {
+    const existing = partyRef.current.find((p) => p.id === id);
     if (existing) {
       setParty((prev) => prev.filter((p) => p.id !== id));
       setToast(`${capitalize(existing.name)} dihapus dari Party.`);
       return;
     }
-    if (party.length >= 6) {
+    if (partyRef.current.length >= 6) {
       setToast("Party sudah penuh (6/6). Hapus 1 Pokémon dulu.");
       return;
     }
@@ -397,22 +369,22 @@ export default function App() {
     try {
       const detail = await fetchPokemonDetail(id);
       const memberBuild =
-        activePokemon?.id === detail.id
-          ? draftBuild
+        activePokemonRef.current?.id === detail.id
+          ? draftBuildRef.current
           : createDefaultBuild(detail.abilities[0] ?? "");
       setParty((prev) =>
         prev.some((p) => p.id === detail.id) || prev.length >= 6
           ? prev
           : [...prev, { ...detail, build: memberBuild }]
       );
-      setToast(`${capitalize(detail.name)} masuk ke Party (${party.length + 1}/6).`);
+      setToast(`${capitalize(detail.name)} masuk ke Party (${Math.min(6, partyRef.current.length + 1)}/6).`);
     } finally {
       setLoadingDetailId(null);
     }
-  }
+  }, []);
 
-  async function addToCompareById(id: number) {
-    if (compareSlots.some((p) => p.id === id)) {
+  const addToCompareById = useCallback(async (id: number) => {
+    if (compareSlotsRef.current.some((p) => p.id === id)) {
       setShowCompareModal(true);
       return;
     }
@@ -432,7 +404,7 @@ export default function App() {
     } finally {
       setLoadingDetailId(null);
     }
-  }
+  }, []);
 
   function playCry(url: string | null) {
     if (!url) return;
@@ -572,22 +544,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Back to Top Button */}
-      {showBackToTop && (
-        <button
-          type="button"
-          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-          className="fixed right-4 bottom-20 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-[#141416]/20 bg-[#FDFCFA] text-[#141416] shadow-md transition-transform active:scale-95 hover:bg-white sm:bottom-6"
-          aria-label="Kembali ke atas"
-        >
-          <ArrowUp className="h-4 w-4" />
-        </button>
-      )}
+      {/* Back to Top Button (Isolated scroll listener) */}
+      <BackToTopButton />
 
-      {/* Thumb-Friendly Mobile Bottom Dock */}
+      {/* Thumb-Friendly Mobile Bottom Dock (Solid surface for 60fps scroll) */}
       <nav
         aria-label="Navigasi cepat mobile"
-        className="fixed right-3 bottom-3 left-3 z-30 flex items-center justify-around gap-1.5 rounded-2xl border border-[#141416]/15 bg-[#FDFCFA]/95 p-1.5 shadow-xl backdrop-blur lg:hidden"
+        className="fixed right-3 bottom-3 left-3 z-30 flex items-center justify-around gap-1.5 rounded-2xl border border-[#141416]/15 bg-[#FDFCFA] p-1.5 shadow-lg lg:hidden"
       >
         <button
           type="button"
@@ -858,111 +821,16 @@ export default function App() {
                 Tidak ada Pokémon yang cocok dengan kombinasi filter saat ini.
               </div>
             ) : (
-              <>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-                  {displayedList.map((poke) => {
-                    const inParty = party.some((p) => p.id === poke.id);
-                    const inCompare = compareSlots.some((p) => p.id === poke.id);
-                    const isSelected = activePokemon?.id === poke.id;
-                    const isBusy = loadingDetailId === poke.id;
-
-                    return (
-                      <article
-                        key={poke.id}
-                        className={`poke-card group relative flex flex-col justify-between overflow-hidden rounded-2xl border bg-[#FDFCFA] p-3 transition-all duration-200 ${
-                          isSelected
-                            ? "border-[#D92B2B] ring-1 ring-[#D92B2B] shadow-sm"
-                            : "border-[#141416]/12 hover:border-[#141416]/35 hover:shadow-sm"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => selectPokemon(poke.id, "base", true)}
-                          className="relative z-10 text-left focus:outline-none"
-                        >
-                          <div className="flex items-center justify-between text-[11px]">
-                            {poke.formCategory && poke.id > 10000 ? (
-                              <span
-                                className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${FORM_BADGE_LABELS[poke.formCategory].style}`}
-                              >
-                                {FORM_BADGE_LABELS[poke.formCategory].label}
-                              </span>
-                            ) : (
-                              <span className="font-mono-tech font-bold text-[#141416]/45">
-                                {formatDexNo(poke.id)}
-                              </span>
-                            )}
-                            {isBusy ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D92B2B]" />
-                            ) : isSelected ? (
-                              <span className="h-2 w-2 rounded-full bg-[#D92B2B]" />
-                            ) : null}
-                          </div>
-
-                          {/* Dot-Matrix Specimen Pad */}
-                          <div className="dot-specimen-pad my-2 flex h-24 items-center justify-center rounded-xl border border-[#141416]/6 bg-[#F5F3EE]/80 p-2">
-                            <img
-                              src={poke.artwork}
-                              alt={poke.name}
-                              width={80}
-                              height={80}
-                              loading="lazy"
-                              decoding="async"
-                              className="h-20 w-20 object-contain drop-shadow-2xs transition-transform duration-200 group-hover:-translate-y-1 group-hover:scale-105"
-                            />
-                          </div>
-
-                          <h2 className="font-display truncate text-sm font-bold text-[#141416]">
-                            {capitalize(poke.name)}
-                          </h2>
-                        </button>
-
-                        <div className="relative z-10 mt-2.5 grid grid-cols-2 gap-1.5 border-t border-[#141416]/8 pt-2.5">
-                          <button
-                            type="button"
-                            onClick={() => togglePartyById(poke.id)}
-                            className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition-all active:scale-95 ${
-                              inParty
-                                ? "bg-emerald-600 text-white shadow-2xs"
-                                : "bg-[#EFECE6] text-[#141416] hover:bg-[#E4E0D8]"
-                            }`}
-                          >
-                            {inParty ? (
-                              <Check className="h-3.5 w-3.5" />
-                            ) : (
-                              <Plus className="h-3.5 w-3.5" />
-                            )}
-                            {inParty ? "Di Party" : "Party"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addToCompareById(poke.id)}
-                            className={`inline-flex min-h-9 items-center justify-center gap-1 rounded-xl px-2 text-xs font-bold transition-all active:scale-95 ${
-                              inCompare
-                                ? "bg-[#D92B2B] text-white shadow-2xs"
-                                : "border border-[#141416]/12 bg-white text-[#141416]/80 hover:bg-[#F5F3EE]"
-                            }`}
-                            title="Bandingkan statistik"
-                            aria-label={`Bandingkan ${poke.name}`}
-                          >
-                            <Swords className="h-3.5 w-3.5" />
-                            {inCompare ? "Dipilih" : "Adu"}
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-
-                {visibleCount < filteredList.length && (
-                  <div
-                    ref={sentinelRef}
-                    className="font-mono-tech flex justify-center py-6 text-xs text-[#141416]/50"
-                  >
-                    Menampilkan {displayedList.length} / {filteredList.length} entri...
-                  </div>
-                )}
-              </>
+              <VirtualizedPokemonGrid
+                items={filteredList}
+                partyIds={partyIds}
+                compareIds={compareIds}
+                selectedId={activePokemon?.id ?? null}
+                loadingDetailId={loadingDetailId}
+                onSelect={handleCardSelect}
+                onToggleParty={togglePartyById}
+                onCompare={addToCompareById}
+              />
             )}
           </div>
 

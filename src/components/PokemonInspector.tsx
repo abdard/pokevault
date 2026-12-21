@@ -362,8 +362,8 @@ export function PokemonInspector({
         </div>
       </div>
 
-      {/* Sticky Thumb-Friendly Action Bar */}
-      <div className="sticky bottom-0 z-20 grid grid-cols-2 gap-2 border-t border-[#141416]/10 bg-[#FDFCFA]/95 px-5 py-3 backdrop-blur">
+      {/* Sticky Thumb-Friendly Action Bar (Solid surface for 60fps scroll) */}
+      <div className="sticky bottom-0 z-20 grid grid-cols-2 gap-2 border-t border-[#141416]/10 bg-[#FDFCFA] px-5 py-3">
         <button
           type="button"
           onClick={onToggleParty}
