@@ -16,6 +16,7 @@ import {
   Volume2,
   ArrowUp,
   RotateCcw,
+  SlidersHorizontal,
 } from "lucide-react";
 import {
   GENERATIONS,
@@ -29,6 +30,12 @@ import {
   type EvolutionStage,
 } from "./lib/pokeapi";
 import { analyzePartyBalance } from "./lib/type-chart";
+import {
+  createDefaultBuild,
+  type PartyMember,
+  type PokemonBuild,
+} from "./lib/competitive";
+import { StatCalculator } from "./components/StatCalculator";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
 const INITIAL_VISIBLE = 48;
@@ -77,6 +84,8 @@ export default function App() {
   const [showBackToTop, setShowBackToTop] = useState(false);
 
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
+  const [modalTab, setModalTab] = useState<"base" | "build">("base");
+  const [draftBuild, setDraftBuild] = useState<PokemonBuild>(() => createDefaultBuild());
   const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [showShiny, setShowShiny] = useState(false);
   const [evolutions, setEvolutions] = useState<EvolutionStage[]>([]);
@@ -84,10 +93,10 @@ export default function App() {
 
   const [toast, setToast] = useState<string | null>(null);
 
-  const [party, setParty] = useState<PokemonDetail[]>(() => {
+  const [party, setParty] = useState<PartyMember[]>(() => {
     try {
       const raw = localStorage.getItem(PARTY_STORAGE_KEY);
-      return raw ? (JSON.parse(raw) as PokemonDetail[]) : [];
+      return raw ? (JSON.parse(raw) as PartyMember[]) : [];
     } catch {
       return [];
     }
@@ -236,18 +245,31 @@ export default function App() {
 
   const hasActiveFilter = selectedGenId !== 0 || selectedType !== "all" || query.trim() !== "";
 
-  async function openDetail(id: number) {
+  async function openDetail(id: number, initialTab: "base" | "build" = "base") {
     setLoadingDetailId(id);
     setError(null);
     try {
       const detail = await fetchPokemonDetail(id);
+      const savedMember = party.find((p) => p.id === detail.id);
       setActivePokemon(detail);
+      setModalTab(initialTab);
+      setDraftBuild(savedMember?.build ?? createDefaultBuild(detail.abilities[0] ?? ""));
       setShowShiny(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal memuat detail Pokémon");
     } finally {
       setLoadingDetailId(null);
     }
+  }
+
+  function handleBuildChange(nextBuild: PokemonBuild) {
+    setDraftBuild(nextBuild);
+    if (!activePokemon) return;
+    setParty((prev) =>
+      prev.map((member) =>
+        member.id === activePokemon.id ? { ...member, build: nextBuild } : member
+      )
+    );
   }
 
   async function togglePartyById(id: number) {
@@ -264,8 +286,14 @@ export default function App() {
     setLoadingDetailId(id);
     try {
       const detail = await fetchPokemonDetail(id);
+      const memberBuild =
+        activePokemon?.id === detail.id
+          ? draftBuild
+          : createDefaultBuild(detail.abilities[0] ?? "");
       setParty((prev) =>
-        prev.some((p) => p.id === detail.id) || prev.length >= 6 ? prev : [...prev, detail]
+        prev.some((p) => p.id === detail.id) || prev.length >= 6
+          ? prev
+          : [...prev, { ...detail, build: memberBuild }]
       );
       setToast(`${capitalize(detail.name)} masuk ke Party (${party.length + 1}/6).`);
     } finally {
@@ -703,28 +731,66 @@ export default function App() {
               </div>
             </div>
 
-            <div className="space-y-2">
-              {activePokemon.stats.map((s) => (
-                <div
-                  key={s.name}
-                  className="grid grid-cols-[64px_36px_1fr] items-center gap-2 text-xs tabular-stat"
-                >
-                  <span className="font-medium text-slate-500">{s.label}</span>
-                  <span className="text-right font-bold text-slate-900">{s.value}</span>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                    <div
-                      className="h-full rounded-full bg-slate-900"
-                      style={{ width: `${Math.min(100, (s.value / 180) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              ))}
+            {/* Stat Mode Switcher: Base Stats vs Competitive IV/EV Calculator */}
+            <div className="grid grid-cols-2 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => setModalTab("base")}
+                className={`rounded-lg py-1.5 transition-colors ${
+                  modalTab === "base"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                Base Stats
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalTab("build")}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg py-1.5 transition-colors ${
+                  modalTab === "build"
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "text-slate-500 hover:text-slate-900"
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-red-600" />
+                IV / EV Build
+              </button>
             </div>
 
-            <p className="text-xs text-slate-500">
-              <strong className="text-slate-700">Abilities:</strong>{" "}
-              <span className="capitalize">{activePokemon.abilities.join(", ")}</span>
-            </p>
+            {modalTab === "base" ? (
+              <>
+                <div className="space-y-2">
+                  {activePokemon.stats.map((s) => (
+                    <div
+                      key={s.name}
+                      className="grid grid-cols-[64px_36px_1fr] items-center gap-2 text-xs tabular-stat"
+                    >
+                      <span className="font-medium text-slate-500">{s.label}</span>
+                      <span className="text-right font-bold text-slate-900">{s.value}</span>
+                      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-slate-900"
+                          style={{ width: `${Math.min(100, (s.value / 180) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="text-xs text-slate-500">
+                  <strong className="text-slate-700">Abilities:</strong>{" "}
+                  <span className="capitalize">{activePokemon.abilities.join(", ")}</span>
+                </p>
+              </>
+            ) : (
+              <StatCalculator
+                pokemon={activePokemon}
+                build={draftBuild}
+                onChange={handleBuildChange}
+                onCopySuccess={(msg) => setToast(msg)}
+              />
+            )}
 
             {/* Evolution Chain Viewer */}
             <div className="border-t border-slate-100 pt-4">
