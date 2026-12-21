@@ -10,11 +10,14 @@ export interface EvolutionStage {
   artwork: string;
 }
 
-export interface PokemonDetail {
+export interface PokemonSummary {
   id: number;
   name: string;
-  types: string[];
   artwork: string;
+}
+
+export interface PokemonDetail extends PokemonSummary {
+  types: string[];
   shinyArtwork: string;
   heightMeters: number;
   weightKg: number;
@@ -22,6 +25,27 @@ export interface PokemonDetail {
   stats: PokemonStat[];
   totalStats: number;
 }
+
+export interface GenerationRange {
+  id: number; // 0 = All
+  label: string;
+  region: string;
+  start: number;
+  end: number;
+}
+
+export const GENERATIONS: GenerationRange[] = [
+  { id: 0, label: "Semua", region: "National Dex", start: 1, end: 1025 },
+  { id: 1, label: "Gen 1", region: "Kanto", start: 1, end: 151 },
+  { id: 2, label: "Gen 2", region: "Johto", start: 152, end: 251 },
+  { id: 3, label: "Gen 3", region: "Hoenn", start: 252, end: 386 },
+  { id: 4, label: "Gen 4", region: "Sinnoh", start: 387, end: 493 },
+  { id: 5, label: "Gen 5", region: "Unova", start: 494, end: 649 },
+  { id: 6, label: "Gen 6", region: "Kalos", start: 650, end: 721 },
+  { id: 7, label: "Gen 7", region: "Alola", start: 722, end: 809 },
+  { id: 8, label: "Gen 8", region: "Galar", start: 810, end: 905 },
+  { id: 9, label: "Gen 9", region: "Paldea", start: 906, end: 1025 },
+];
 
 const STAT_LABELS: Record<string, string> = {
   hp: "HP",
@@ -55,6 +79,58 @@ export const TYPE_COLORS: Record<string, string> = {
 
 const detailCache = new Map<string, PokemonDetail>();
 const evolutionCache = new Map<number, EvolutionStage[]>();
+const typeMemberCache = new Map<string, Set<number>>();
+let indexCache: PokemonSummary[] | null = null;
+
+function artworkUrl(id: number): string {
+  return `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`;
+}
+
+function extractIdFromUrl(url: string): number {
+  const match = url.match(/\/(\d+)\/?$/);
+  return match ? Number(match[1]) : 0;
+}
+
+export async function fetchAllPokemonIndex(): Promise<PokemonSummary[]> {
+  if (indexCache) return indexCache;
+
+  const res = await fetch("https://pokeapi.co/api/v2/pokemon?limit=1025&offset=0");
+  if (!res.ok) {
+    throw new Error("Gagal memuat indeks National Dex dari PokéAPI");
+  }
+  const json = (await res.json()) as {
+    results: Array<{ name: string; url: string }>;
+  };
+
+  indexCache = json.results
+    .map((item) => {
+      const id = extractIdFromUrl(item.url);
+      return { id, name: item.name, artwork: artworkUrl(id) };
+    })
+    .filter((p) => p.id >= 1 && p.id <= 1025);
+
+  return indexCache;
+}
+
+export async function fetchTypeMemberIds(type: string): Promise<Set<number>> {
+  const key = type.toLowerCase();
+  const cached = typeMemberCache.get(key);
+  if (cached) return cached;
+
+  const res = await fetch(`https://pokeapi.co/api/v2/type/${encodeURIComponent(key)}`);
+  if (!res.ok) return new Set();
+  const json = (await res.json()) as {
+    pokemon: Array<{ pokemon: { url: string } }>;
+  };
+
+  const ids = new Set<number>();
+  for (const entry of json.pokemon) {
+    const id = extractIdFromUrl(entry.pokemon.url);
+    if (id >= 1 && id <= 1025) ids.add(id);
+  }
+  typeMemberCache.set(key, ids);
+  return ids;
+}
 
 interface RawPokeApiResponse {
   id: number;
@@ -82,10 +158,7 @@ function normalizePokemon(raw: RawPokeApiResponse): PokemonDetail {
     value: s.base_stat,
   }));
   const official = raw.sprites.other?.["official-artwork"];
-  const artwork =
-    official?.front_default ||
-    raw.sprites.front_default ||
-    `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${raw.id}.png`;
+  const artwork = official?.front_default || raw.sprites.front_default || artworkUrl(raw.id);
   const shinyArtwork = official?.front_shiny || artwork;
 
   return {
@@ -118,38 +191,15 @@ export async function fetchPokemonDetail(nameOrId: string | number): Promise<Pok
   return normalized;
 }
 
-export async function fetchPokemonBatch(offset: number, limit: number): Promise<PokemonDetail[]> {
-  const listRes = await fetch(
-    `https://pokeapi.co/api/v2/pokemon?offset=${offset}&limit=${limit}`
-  );
-  if (!listRes.ok) {
-    throw new Error("Gagal memuat daftar Pokémon dari PokéAPI");
-  }
-  const listJson = (await listRes.json()) as { results: Array<{ name: string }> };
-  const details = await Promise.all(
-    listJson.results.map((item) => fetchPokemonDetail(item.name))
-  );
-  return details.sort((a, b) => a.id - b.id);
-}
-
 interface EvolutionNode {
   species: { name: string; url: string };
   evolves_to: EvolutionNode[];
 }
 
-function extractIdFromUrl(url: string): number {
-  const match = url.match(/\/(\d+)\/?$/);
-  return match ? Number(match[1]) : 0;
-}
-
 function flattenEvolutionTree(node: EvolutionNode, acc: EvolutionStage[] = []): EvolutionStage[] {
   const id = extractIdFromUrl(node.species.url);
   if (id > 0 && !acc.some((s) => s.id === id)) {
-    acc.push({
-      id,
-      name: node.species.name,
-      artwork: `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${id}.png`,
-    });
+    acc.push({ id, name: node.species.name, artwork: artworkUrl(id) });
   }
   for (const child of node.evolves_to) {
     flattenEvolutionTree(child, acc);

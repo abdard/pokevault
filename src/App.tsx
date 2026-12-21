@@ -14,17 +14,19 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
-  fetchPokemonBatch,
+  GENERATIONS,
+  TYPE_COLORS,
+  fetchAllPokemonIndex,
+  fetchTypeMemberIds,
   fetchPokemonDetail,
   fetchEvolutionChain,
-  TYPE_COLORS,
+  type PokemonSummary,
   type PokemonDetail,
   type EvolutionStage,
 } from "./lib/pokeapi";
 import { analyzePartyBalance } from "./lib/type-chart";
 
 const PARTY_STORAGE_KEY = "pokevault_party_v1";
-const PAGE_SIZE = 24;
 const FILTER_TYPES = [
   "all",
   "fire",
@@ -34,29 +36,37 @@ const FILTER_TYPES = [
   "psychic",
   "dragon",
   "ghost",
+  "dark",
+  "fairy",
+  "steel",
   "fighting",
   "normal",
 ];
 
 function formatDexNo(id: number): string {
-  return `#${String(id).padStart(3, "0")}`;
+  return `#${String(id).padStart(4, "0")}`;
 }
 
 function capitalize(str: string): string {
-  return str.charAt(0).toUpperCase() + str.slice(1);
+  return str
+    .split("-")
+    .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+    .join(" ");
 }
 
 export default function App() {
-  const [pokemonList, setPokemonList] = useState<PokemonDetail[]>([]);
+  const [allPokemon, setAllPokemon] = useState<PokemonSummary[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [selectedGenId, setSelectedGenId] = useState<number>(0); // 0 = All 1,025 Pokémon
   const [query, setQuery] = useState("");
   const [selectedType, setSelectedType] = useState("all");
-  const [searchingRemote, setSearchingRemote] = useState(false);
+  const [typeMemberIds, setTypeMemberIds] = useState<Set<number> | null>(null);
+  const [loadingType, setLoadingType] = useState(false);
 
   const [activePokemon, setActivePokemon] = useState<PokemonDetail | null>(null);
+  const [loadingDetailId, setLoadingDetailId] = useState<number | null>(null);
   const [showShiny, setShowShiny] = useState(false);
   const [evolutions, setEvolutions] = useState<EvolutionStage[]>([]);
   const [loadingEvo, setLoadingEvo] = useState(false);
@@ -74,12 +84,13 @@ export default function App() {
   const [compareSlots, setCompareSlots] = useState<PokemonDetail[]>([]);
   const [showCompareModal, setShowCompareModal] = useState(false);
 
+  // Load all 1,025 Pokémon immediately on landing page (1 lightweight request)
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        const firstBatch = await fetchPokemonBatch(0, PAGE_SIZE);
-        if (active) setPokemonList(firstBatch);
+        const index = await fetchAllPokemonIndex();
+        if (active) setAllPokemon(index);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : "Gagal memuat PokéAPI");
       } finally {
@@ -90,6 +101,26 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Load type membership when user clicks an element filter
+  useEffect(() => {
+    if (selectedType === "all") {
+      setTypeMemberIds(null);
+      return;
+    }
+    let active = true;
+    setLoadingType(true);
+    fetchTypeMemberIds(selectedType)
+      .then((ids) => {
+        if (active) setTypeMemberIds(ids);
+      })
+      .finally(() => {
+        if (active) setLoadingType(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedType]);
 
   useEffect(() => {
     try {
@@ -121,96 +152,66 @@ export default function App() {
     };
   }, [activePokemon]);
 
-  async function jumpToPokemon(id: number) {
-    const existing = pokemonList.find((p) => p.id === id);
-    if (existing) {
-      setActivePokemon(existing);
-      setShowShiny(false);
-      return;
-    }
+  const currentGen = GENERATIONS.find((g) => g.id === selectedGenId) ?? GENERATIONS[0];
+
+  const filteredList = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allPokemon.filter((p) => {
+      if (p.id < currentGen.start || p.id > currentGen.end) return false;
+      if (typeMemberIds && !typeMemberIds.has(p.id)) return false;
+      if (q && !p.name.toLowerCase().includes(q) && !String(p.id).includes(q)) return false;
+      return true;
+    });
+  }, [allPokemon, currentGen, typeMemberIds, query]);
+
+  async function openDetail(id: number) {
+    setLoadingDetailId(id);
+    setError(null);
     try {
       const detail = await fetchPokemonDetail(id);
       setActivePokemon(detail);
       setShowShiny(false);
-    } catch {
-      // Ignore unreachable species
-    }
-  }
-
-  async function handleLoadMore() {
-    setLoadingMore(true);
-    setError(null);
-    try {
-      const nextBatch = await fetchPokemonBatch(pokemonList.length, PAGE_SIZE);
-      setPokemonList((prev) => {
-        const existingIds = new Set(prev.map((p) => p.id));
-        const merged = [...prev, ...nextBatch.filter((p) => !existingIds.has(p.id))];
-        return merged.sort((a, b) => a.id - b.id);
-      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Gagal memuat halaman berikutnya");
+      setError(err instanceof Error ? err.message : "Gagal memuat detail Pokémon");
     } finally {
-      setLoadingMore(false);
+      setLoadingDetailId(null);
     }
   }
 
-  async function handleDirectLookup(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return;
-
-    const existing = pokemonList.find(
-      (p) => p.name.toLowerCase() === trimmed || String(p.id) === trimmed
-    );
-    if (existing) {
-      setActivePokemon(existing);
-      setShowShiny(false);
+  async function togglePartyById(id: number) {
+    if (party.some((p) => p.id === id)) {
+      setParty((prev) => prev.filter((p) => p.id !== id));
       return;
     }
-
-    setSearchingRemote(true);
-    setError(null);
+    if (party.length >= 6) return;
+    setLoadingDetailId(id);
     try {
-      const found = await fetchPokemonDetail(trimmed);
-      setPokemonList((prev) =>
-        prev.some((p) => p.id === found.id) ? prev : [found, ...prev]
+      const detail = await fetchPokemonDetail(id);
+      setParty((prev) =>
+        prev.some((p) => p.id === detail.id) || prev.length >= 6 ? prev : [...prev, detail]
       );
-      setActivePokemon(found);
-      setShowShiny(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Pokémon tidak ditemukan");
     } finally {
-      setSearchingRemote(false);
+      setLoadingDetailId(null);
     }
   }
 
-  const filteredList = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return pokemonList.filter((p) => {
-      const matchType = selectedType === "all" || p.types.includes(selectedType);
-      const matchQuery =
-        !q || p.name.toLowerCase().includes(q) || String(p.id).includes(q);
-      return matchType && matchQuery;
-    });
-  }, [pokemonList, query, selectedType]);
-
-  function toggleParty(poke: PokemonDetail) {
-    setParty((prev) => {
-      if (prev.some((p) => p.id === poke.id)) {
-        return prev.filter((p) => p.id !== poke.id);
-      }
-      if (prev.length >= 6) return prev;
-      return [...prev, poke];
-    });
-  }
-
-  function addToCompare(poke: PokemonDetail) {
-    setCompareSlots((prev) => {
-      if (prev.some((p) => p.id === poke.id)) return prev;
-      const next = prev.length >= 2 ? [prev[1], poke] : [...prev, poke];
-      if (next.length === 2) setShowCompareModal(true);
-      return next;
-    });
+  async function addToCompareById(id: number) {
+    if (compareSlots.some((p) => p.id === id)) {
+      if (compareSlots.length === 2) setShowCompareModal(true);
+      return;
+    }
+    setLoadingDetailId(id);
+    try {
+      const detail = await fetchPokemonDetail(id);
+      setCompareSlots((prev) => {
+        if (prev.some((p) => p.id === detail.id)) return prev;
+        const next = prev.length >= 2 ? [prev[1], detail] : [...prev, detail];
+        if (next.length === 2) setShowCompareModal(true);
+        return next;
+      });
+    } finally {
+      setLoadingDetailId(null);
+    }
   }
 
   const partyTotalBst = party.reduce((s, p) => s + p.totalStats, 0);
@@ -250,54 +251,81 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-7 sm:px-6 space-y-6">
-        {/* Search & Element Filter Bar */}
+        {/* Generation, Search & Element Filter Panel */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h1 className="text-xl font-extrabold tracking-tight text-slate-900">
-                Pokédex Field Guide
+                National Pokédex ({filteredList.length} Pokémon)
               </h1>
               <p className="mt-0.5 text-xs text-slate-500">
-                Cari Pokémon mana saja (tekan Enter untuk cari langsung di 1.000+ data PokéAPI), susun 6 Party, atau adu Base Stats.
+                Semua 1.025 Pokémon (Gen 1–Gen 9) langsung tampil — filter berdasarkan generasi, elemen, atau cari cepat.
               </p>
             </div>
 
-            <form onSubmit={handleDirectLookup} className="relative flex w-full gap-2 sm:w-80">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Nama atau nomor (mis. gengar, 150)..."
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={searchingRemote}
-                className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-60"
-              >
-                {searchingRemote ? "..." : "Cari"}
-              </button>
-            </form>
+            <div className="relative w-full sm:w-72">
+              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Filter nama atau nomor..."
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-xs text-slate-900 focus:border-slate-900 focus:bg-white focus:outline-none"
+              />
+            </div>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {FILTER_TYPES.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSelectedType(t)}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold capitalize transition-colors ${
-                  selectedType === t
-                    ? "bg-slate-900 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                {t}
-              </button>
-            ))}
+          {/* Generation Switcher */}
+          <div>
+            <p className="mb-2 text-[11px] font-semibold text-slate-500">Generasi &amp; Region</p>
+            <div className="flex flex-wrap gap-1.5">
+              {GENERATIONS.map((gen) => {
+                const active = gen.id === selectedGenId;
+                return (
+                  <button
+                    key={gen.id}
+                    type="button"
+                    onClick={() => setSelectedGenId(gen.id)}
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                      active
+                        ? "border-red-600 bg-red-600 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-400"
+                    }`}
+                  >
+                    {gen.label}
+                    {gen.id !== 0 && (
+                      <span className={`ml-1 font-normal ${active ? "text-white/85" : "text-slate-400"}`}>
+                        · {gen.region}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Element Filter */}
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <p className="text-[11px] font-semibold text-slate-500">Filter Elemen</p>
+              {loadingType && <Loader2 className="h-3 w-3 animate-spin text-slate-400" />}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {FILTER_TYPES.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setSelectedType(t)}
+                  className={`rounded-lg px-3 py-1 text-xs font-semibold capitalize transition-colors ${
+                    selectedType === t
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -307,117 +335,91 @@ export default function App() {
           </div>
         )}
 
-        {/* Pokémon Grid */}
+        {/* Full Pokémon Grid */}
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-500">
             <Loader2 className="h-5 w-5 animate-spin text-red-600" />
-            Memuat data dari PokéAPI...
+            Memuat 1.025 Pokémon dari PokéAPI...
           </div>
         ) : filteredList.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
-            Tidak ada di daftar lokal. Tekan tombol <strong>Cari</strong> untuk mengambil langsung dari PokéAPI!
+            Tidak ada Pokémon yang cocok dengan kombinasi filter saat ini.
           </div>
         ) : (
-          <>
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-              {filteredList.map((poke) => {
-                const inParty = party.some((p) => p.id === poke.id);
-                const inCompare = compareSlots.some((p) => p.id === poke.id);
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {filteredList.map((poke) => {
+              const inParty = party.some((p) => p.id === poke.id);
+              const inCompare = compareSlots.some((p) => p.id === poke.id);
+              const isBusy = loadingDetailId === poke.id;
 
-                return (
-                  <article
-                    key={poke.id}
-                    className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 transition-all hover:border-slate-400"
+              return (
+                <article
+                  key={poke.id}
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-3.5 transition-all hover:border-slate-400"
+                >
+                  <button
+                    type="button"
+                    onClick={() => openDetail(poke.id)}
+                    className="text-left"
                   >
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-stat">
+                      <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
+                      {isBusy && <Loader2 className="h-3 w-3 animate-spin text-red-600" />}
+                    </div>
+
+                    <div className="my-2.5 flex h-24 items-center justify-center rounded-xl bg-slate-50 p-2">
+                      <img
+                        src={poke.artwork}
+                        alt={poke.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-20 w-20 object-contain transition-transform group-hover:scale-105"
+                      />
+                    </div>
+
+                    <h2 className="truncate text-sm font-bold text-slate-900">
+                      {capitalize(poke.name)}
+                    </h2>
+                  </button>
+
+                  <div className="mt-3 flex gap-1.5 border-t border-slate-100 pt-2.5">
                     <button
                       type="button"
-                      onClick={() => {
-                        setActivePokemon(poke);
-                        setShowShiny(false);
-                      }}
-                      className="text-left"
+                      onClick={() => togglePartyById(poke.id)}
+                      disabled={!inParty && party.length >= 6}
+                      className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
+                        inParty
+                          ? "bg-emerald-600 text-white"
+                          : "bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-40"
+                      }`}
                     >
-                      <div className="flex items-center justify-between text-xs text-slate-400 tabular-stat">
-                        <span className="font-mono font-semibold">{formatDexNo(poke.id)}</span>
-                        <span className="font-semibold text-slate-500">BST {poke.totalStats}</span>
-                      </div>
-
-                      <div className="my-3 flex h-28 items-center justify-center rounded-xl bg-slate-50 p-2">
-                        <img
-                          src={poke.artwork}
-                          alt={poke.name}
-                          loading="lazy"
-                          className="h-24 w-24 object-contain transition-transform group-hover:scale-105"
-                        />
-                      </div>
-
-                      <h2 className="text-sm font-bold text-slate-900">{capitalize(poke.name)}</h2>
-
-                      <div className="mt-2 flex flex-wrap gap-1">
-                        {poke.types.map((t) => (
-                          <span
-                            key={t}
-                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold capitalize ${
-                              TYPE_COLORS[t] ?? "bg-slate-100 text-slate-700 border-slate-200"
-                            }`}
-                          >
-                            {t}
-                          </span>
-                        ))}
-                      </div>
+                      {inParty ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                      {inParty ? "Party" : "Party"}
                     </button>
-
-                    <div className="mt-4 flex gap-1.5 border-t border-slate-100 pt-3">
-                      <button
-                        type="button"
-                        onClick={() => toggleParty(poke)}
-                        disabled={!inParty && party.length >= 6}
-                        className={`flex-1 inline-flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors ${
-                          inParty
-                            ? "bg-emerald-600 text-white"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200 disabled:opacity-40"
-                        }`}
-                      >
-                        {inParty ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
-                        {inParty ? "Di Party" : "Party"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => addToCompare(poke)}
-                        className={`rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
-                          inCompare
-                            ? "bg-red-600 text-white"
-                            : "border border-slate-200 text-slate-600 hover:bg-slate-50"
-                        }`}
-                        title="Bandingkan statistik"
-                      >
-                        <Swords className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            <div className="flex justify-center pt-2">
-              <button
-                type="button"
-                onClick={handleLoadMore}
-                disabled={loadingMore}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
-              >
-                {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                {loadingMore ? "Memuat..." : `Muat ${PAGE_SIZE} Pokémon Lagi`}
-              </button>
-            </div>
-          </>
+                    <button
+                      type="button"
+                      onClick={() => addToCompareById(poke.id)}
+                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                        inCompare
+                          ? "bg-red-600 text-white"
+                          : "border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      }`}
+                      title="Bandingkan statistik"
+                    >
+                      <Swords className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </main>
 
       {/* Detail Modal */}
       {activePokemon && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-5">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-5">
             <div className="flex items-start justify-between">
               <div>
                 <span className="font-mono text-xs font-bold text-slate-400">
@@ -518,7 +520,7 @@ export default function App() {
                       <div key={stage.id} className="inline-flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => jumpToPokemon(stage.id)}
+                          onClick={() => openDetail(stage.id)}
                           className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
                             isCurrent
                               ? "border-slate-900 bg-slate-900 text-white"
@@ -545,10 +547,10 @@ export default function App() {
         </div>
       )}
 
-      {/* My Party Modal (6 Slots) */}
+      {/* My Party Modal (6 Slots + Weakness Analyzer) */}
       {showPartyModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-extrabold text-slate-900">
@@ -581,7 +583,7 @@ export default function App() {
                     >
                       <button
                         type="button"
-                        onClick={() => toggleParty(p)}
+                        onClick={() => togglePartyById(p.id)}
                         className="absolute top-2 right-2 text-slate-400 hover:text-red-600"
                         aria-label={`Hapus ${p.name}`}
                       >
